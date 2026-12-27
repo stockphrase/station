@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="station-token" content="{{TOKEN}}">
+<title>Station</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/theme.css" id="theme-css">
+<link rel="stylesheet" href="/static/vendor/codemirror.min.css">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-font="mono">
+<header class="bar">
+  <nav class="views" aria-label="Views">
+    <a class="view-tab" id="tab-dash" href="#/">Dashboard</a>
+    <a class="view-tab" id="tab-journal" href="#/today">Journal</a>
+    <a class="view-tab" id="tab-todos" href="#/todos">Todos</a>
+    <a class="view-tab" id="tab-search" href="#/search" title="Search (Ctrl+K)">Search</a>
+  </nav>
+  <nav class="daynav" aria-label="Choose a day">
+    <button class="ghost-btn" id="prev" aria-label="Previous day" title="Previous day (Alt+←)"></button>
+    <h1 class="date-wrap">
+      <button class="date-btn" id="date-title" title="Pick a date"><span id="dow"></span> <span id="md"></span></button>
+      <input type="date" id="jump" tabindex="-1" aria-hidden="true">
+    </h1>
+    <button class="ghost-btn" id="next" aria-label="Next day" title="Next day (Alt+→)"></button>
+    <button class="link-btn" id="today-btn">Today</button>
+  </nav>
+  <span id="status" role="status" aria-live="polite"></span>
+  <button class="ghost-btn" id="settings-btn" aria-label="Settings" title="Settings"></button>
+</header>
+
+<div id="conflict" class="banner" role="alert" hidden>
+  <p>This day’s file was changed by another program since you opened it.</p>
+  <button class="text-btn" id="conflict-load">Load the file’s version</button>
+  <button class="text-btn" id="conflict-keep">Keep what’s here</button>
+</div>
+
+<main class="dash" id="dash" hidden aria-label="Dashboard"></main>
+<main class="dash" id="trk" hidden aria-label="Trackers"></main>
+<main class="dash" id="todo-page" hidden aria-label="Todos"></main>
+<main class="dash" id="search-page" hidden aria-label="Search"></main>
+
+<main class="day" id="day" hidden>
+  <nav class="tree" id="tree" aria-label="Entries by date"></nav>
+  <section class="writing" aria-label="Entry">
+    <div class="editor">
+      <textarea id="body" spellcheck="true" aria-label="Entry text"
+        placeholder="Write anything. Add a todo with  - [ ] something #home"></textarea>
+    </div>
+    <footer class="writing-foot">
+      <span id="words"></span>
+      <span id="todo-count"></span>
+    </footer>
+  </section>
+  <aside class="panel" id="panel" aria-label="Trackers"></aside>
+</main>
+
+<dialog id="settings" aria-labelledby="settings-title">
+  <form method="dialog" class="settings">
+    <h2 id="settings-title">Settings</h2>
+    <label class="field">Theme
+      <select id="set-theme"></select>
+    </label>
+    <label class="check"><input type="checkbox" id="set-follow"> Follow the desktop’s light and dark mode</label>
+    <div id="follow-pair" class="pair" hidden>
+      <label class="field">Light theme <select id="set-light"></select></label>
+      <label class="field">Dark theme <select id="set-dark"></select></label>
+    </div>
+    <fieldset class="field">
+      <legend>Writing font</legend>
+      <div class="segmented" id="set-font">
+        <label><input type="radio" name="font" value="mono"> Typewriter</label>
+        <label><input type="radio" name="font" value="serif"> Book</label>
+        <label><input type="radio" name="font" value="sans"> Plain</label>
+      </div>
+    </fieldset>
+    <div class="field"><span>On the dashboard, show</span>
+      <div class="pair counts">
+        <label class="count-in"><input type="number" id="set-dtodos" min="0" max="50" step="1"> todos</label>
+        <label class="count-in"><input type="number" id="set-drecent" min="0" max="50" step="1"> recent entries</label>
+      </div>
+    </div>
+    <label class="field">Spellcheck
+      <select id="set-spell"></select>
+    </label>
+    <div class="field"><span>Trackers</span>
+      <a class="text-btn trk-open" href="#/trackers" id="set-trackers">Edit trackers</a></div>
+    <p class="muted small">Journal folder: <span id="set-path"></span></p>
+    <div class="settings-actions"><button class="primary-btn" value="close">Done</button></div>
+  </form>
+</dialog>
+
+<div class="tip" id="tip" role="tooltip" hidden></div>
+
+<script src="/static/vendor/codemirror.min.js"></script>
+<script src="/static/menu.js"></script>
+<script src="/static/editor.js"></script>
+<script src="/static/dashboard.js"></script>
+<script src="/static/trackers.js"></script>
+<script src="/static/todos.js"></script>
+<script src="/static/search.js"></script>
+<script src="/static/tree.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

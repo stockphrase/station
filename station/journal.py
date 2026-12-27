@@ -1,0 +1,715 @@
+"""The journal folder and everything the app does with it.
+
+Layout of a journal folder:
+
+    Journal/
+      entries/2026/2026-12-25.md   one file per day
+      trackers.yaml                tracker definitions
+      settings.yaml                theme and preferences
+      themes/*.yaml                colour themes, editable
+
+The app's own config (which folder is your journal) is in
+~/.config/station/config.yaml, and the index cache is in ~/.cache/station.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import os
+import statistics
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from .entries import Entry, EntryError
+from .layout import DEFAULT_FOLDER, DEFAULT_FORMAT, Layout, LayoutError, format_date, render_template
+from .entries import count_words
+from .index import Index, SyncResult
+from .themes import Theme, load_themes, write_builtin_themes
+from .trackers import Tracker, TrackerError, TrackerSet, quartile_cuts, square, ID_RE
+
+CURSOR = "{{cursor}}"
+
+DEFAULT_TEMPLATE = """\
+# {{date:YYYYMMDD}}
+
+{{cursor}}
+
+# Todo
+- [ ] 
+"""
+
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "theme": "ember",
+    "follow_system": False,   # switch between light_theme and dark_theme with the desktop
+    "light_theme": "meadow",
+    "dark_theme": "ember",
+    "week_start": "monday",
+    "writing_font": "mono",   # mono, serif or sans
+    # How many open todos and recent entries the dashboard lists.
+    "dashboard_todos": 5,
+    # Tags that set a todo's priority, highest first. They aren't categories.
+    "priority_tags": ["high", "medium", "low"],
+    "dashboard_recent": 6,
+    # Spellcheck language, from the system's dictionaries (e.g. en_US, en_GB), or "" for off.
+    "spellcheck": "en_US",
+    # Where entries are kept and what they're called. The folder can be
+    # inside an Obsidian vault; the pattern uses Obsidian's date tokens.
+    "entries_folder": DEFAULT_FOLDER,
+    "entry_format": DEFAULT_FORMAT,
+    # The template for each new day's note: a markdown file, relative to the
+    # journal folder or a full path (an Obsidian template works too). Empty
+    # for none.
+    "entry_template": "templates/daily.md",
+    # Older, simpler setting: just a first line, used when there's no template.
+    "entry_title": "",
+    # Kinds of link Station may open besides web, email, Zotero and Obsidian
+    # links, which always open. For example: [onenote, logseq]
+    "link_schemes": [],
+    # Where attached files are copied: a folder at the top of the Obsidian
+    # vault the entries are in, or else of the journal folder.
+    "attachments_folder": "attachments",
+}
+
+
+def _xdg(var: str, fallback: str) -> Path:
+    return Path(os.environ.get(var) or Path.home() / fallback)
+
+
+def config_dir() -> Path:
+    return _xdg("XDG_CONFIG_HOME", ".config") / "station"
+
+
+def cache_dir() -> Path:
+    return _xdg("XDG_CACHE_HOME", ".cache") / "station"
+
+
+def saved_journal_path() -> Path | None:
+    cfg = config_dir() / "config.yaml"
+    old = _xdg("XDG_CONFIG_HOME", ".config") / "lantern" / "config.yaml"
+    if not cfg.exists() and old.exists():
+        # This program used to be called Lantern: carry its setup over.
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        cfg.write_text(old.read_text(encoding="utf-8"), encoding="utf-8")
+    if not cfg.exists():
+        return None
+    data = yaml.safe_load(cfg.read_text(encoding="utf-8")) or {}
+    p = data.get("journal")
+    return Path(p).expanduser() if p else None
+
+
+def save_journal_path(path: Path) -> None:
+    cfg = config_dir() / "config.yaml"
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_text(yaml.safe_dump({"journal": str(path)}), encoding="utf-8")
+
+
+def check_not_future(d: dt.date) -> None:
+    """Station doesn't make notes for days that haven't happened yet."""
+    if d > dt.date.today():
+        raise EntryError(f"{d:%A, %B} {d.day} hasn't happened yet, so it can't have an entry")
+
+
+@dataclass
+class Cell:
+    """One day's square for one tracker."""
+    date: dt.date
+    level: int
+    tone: str | None
+    value: Any
+    summary: float | None
+
+
+class Journal:
+    def __init__(self, root: Path, *, cache: Path | None = None):
+        self.root = Path(root).expanduser().resolve()
+        if not self.root.is_dir():
+            raise FileNotFoundError(f"no journal folder at {self.root}")
+        self.trackers_file = self.root / "trackers.yaml"
+        self.settings_file = self.root / "settings.yaml"
+        self.themes_dir = self.root / "themes"
+        self.trackers = TrackerSet.load(self.trackers_file)
+        if self.themes_dir.is_dir():
+            write_builtin_themes(self.themes_dir)  # adds theme files new in this version; never overwrites
+            self._ensure_template()
+        key = hashlib.sha1(str(self.root).encode()).hexdigest()[:12]
+        self.layout = self._layout(self.settings)
+        self.index = Index((cache or cache_dir()) / f"index-{key}.sqlite",
+                           self.layout, self.trackers, self.trackers_file)
+        self.index.count_words = self.words
+
+    # ---- setup -----------------------------------------------------------
+
+    @classmethod
+    def create(cls, root: Path, *, starter_trackers: bool = True, **kw) -> "Journal":
+        root = Path(root).expanduser()
+        root.mkdir(parents=True, exist_ok=True)
+        if not (root / "trackers.yaml").exists():
+            ts = TrackerSet.defaults() if starter_trackers else TrackerSet([])
+            ts.save(root / "trackers.yaml")
+        if not (root / "settings.yaml").exists():
+            (root / "settings.yaml").write_text(
+                "# Station settings\n" + yaml.safe_dump(DEFAULT_SETTINGS, sort_keys=False),
+                encoding="utf-8")
+        write_builtin_themes(root / "themes")
+        j = cls(root, **kw)
+        j._ensure_template()
+        j.entries_dir.mkdir(parents=True, exist_ok=True)
+        return j
+
+    def close(self) -> None:
+        self.index.close()
+
+    def sync(self, full: bool = False) -> SyncResult:
+        return self.index.sync(full=full)
+
+    def reload_trackers(self) -> None:
+        """Re-read trackers.yaml after it changed, and rebuild the index."""
+        self.trackers = TrackerSet.load(self.trackers_file)
+        self.index.trackers = self.trackers
+        self.index.sync(full=True)
+        try:
+            self._trackers_mtime = self.trackers_file.stat().st_mtime_ns
+        except OSError:
+            pass
+        self.trackers_error = None
+
+    # ---- settings and themes ---------------------------------------------
+
+    @property
+    def settings(self) -> dict[str, Any]:
+        data = {}
+        if self.settings_file.exists():
+            data = yaml.safe_load(self.settings_file.read_text(encoding="utf-8")) or {}
+        return {**DEFAULT_SETTINGS, **data}
+
+    def set_setting(self, key: str, value: Any) -> None:
+        s = self.settings
+        s[key] = value
+        self.settings_file.write_text("# Station settings\n" + yaml.safe_dump(s, sort_keys=False),
+                                      encoding="utf-8")
+
+    def themes(self) -> dict[str, Theme]:
+        return load_themes(self.themes_dir)
+
+    def theme(self, system_dark: bool | None = None) -> Theme:
+        s, themes = self.settings, self.themes()
+        slug = s["theme"]
+        if s.get("follow_system") and system_dark is not None:
+            slug = s["dark_theme"] if system_dark else s["light_theme"]
+        return themes.get(str(slug).lower()) or themes["ember"]
+
+    # ---- entries ---------------------------------------------------------
+
+    @property
+    def entries_dir(self) -> Path:
+        return self.layout.folder
+
+    def _layout(self, settings: dict[str, Any]) -> Layout:
+        folder = Path(str(settings.get("entries_folder") or DEFAULT_FOLDER)).expanduser()
+        if not folder.is_absolute():
+            folder = self.root / folder
+        return Layout(folder, str(settings.get("entry_format") or DEFAULT_FORMAT))
+
+    def path_for(self, d: dt.date) -> Path:
+        return self.layout.path_for(d)
+
+    def set_layout(self, folder: str, fmt: str, *, move: bool = False) -> dict[str, Any]:
+        """Keep entries somewhere else, or name them differently.
+
+        With move, entries already in the old place are moved to the new one;
+        a day that already has a file there is left where it was and listed.
+        """
+        new = self._layout({"entries_folder": folder, "entry_format": fmt})
+        report: dict[str, Any] = {"moved": 0, "kept": [], "found": 0}
+        if move and new.signature != self.layout.signature:
+            for d, path in list(self.layout.files()):
+                target = new.path_for(d)
+                if target.exists():
+                    report["kept"].append(str(path))
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                path.replace(target)
+                report["moved"] += 1
+        new.folder.mkdir(parents=True, exist_ok=True)
+        self.set_setting("entries_folder", folder)
+        self.set_setting("entry_format", new.format)
+        self.layout = new
+        self.index.layout = new
+        self.index.sync(full=True)
+        report["found"] = len(self.index.dates())
+        report["others"] = new.other_files()
+        return report
+
+    def entry(self, d: dt.date, *, create: bool = False) -> Entry | None:
+        p = self.path_for(d)
+        if p.exists():
+            return Entry.read(p, date=d)
+        if not create:
+            return None
+        check_not_future(d)
+        e = self.new_entry(d)
+        self.save(e)
+        return e
+
+    # ---- new notes and their template ----------------------------------------
+
+    @property
+    def template_path(self) -> Path | None:
+        name = str(self.settings.get("entry_template") or "").strip()
+        if not name:
+            return None
+        p = Path(name).expanduser()
+        return p if p.is_absolute() else self.root / p
+
+    def _ensure_template(self) -> None:
+        """Give a journal the default template the first time, if it uses the default path."""
+        p = self.template_path
+        if p is not None and self.settings.get("entry_template") == DEFAULT_SETTINGS["entry_template"] and not p.exists():
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(DEFAULT_TEMPLATE, encoding="utf-8")
+
+    def _template(self, d: dt.date) -> tuple[dict[str, Any], str, int | None]:
+        """A new day's properties, text, and where the cursor starts in the text."""
+        p = self.template_path
+        text = ""
+        if p is not None and p.is_file():
+            text = p.read_text(encoding="utf-8")
+        if not text.strip():
+            pattern = str(self.settings.get("entry_title") or "").strip()
+            text = format_date(pattern, d) + "\n\n" if pattern else ""
+        text = render_template(text, d, self.path_for(d).stem)
+        meta: dict[str, Any] = {}
+        if text.startswith("---"):
+            try:
+                t = Entry.parse(text, date=d)
+                meta = {k: v for k, v in t.meta.items() if k != "date"}
+                text = t.body
+            except EntryError:
+                pass
+        # No line break after the last line, so the end of the note is the end
+        # of its last line (a blank todo, say), ready to type into.
+        text = text.rstrip("\n")
+        cursor = text.find(CURSOR)
+        if cursor >= 0:
+            text = text[:cursor] + text[cursor + len(CURSOR):]
+        return meta, text, (cursor if cursor >= 0 else None)
+
+    def new_body(self, d: dt.date) -> str:
+        """What a new day's note starts with, from the template."""
+        return self._template(d)[1]
+
+    def new_cursor(self, d: dt.date) -> int | None:
+        return self._template(d)[2]
+
+    def new_entry(self, d: dt.date) -> Entry:
+        meta, body, _ = self._template(d)
+        return Entry(date=d, meta={"date": d, **meta}, body=body, path=self.path_for(d))
+
+    def words(self, entry: Entry) -> int:
+        """Words you wrote in an entry, leaving out its Todo section and text that
+        came from the template."""
+        from .entries import split_todo_section
+        writing = split_todo_section(entry.body).writing
+        total = count_words(writing)
+        if not total:
+            return 0
+        template_lines = [l.strip() for l in split_todo_section(self.new_body(entry.date)).writing.split("\n") if l.strip()]
+        if not template_lines:
+            return total
+        body_lines = [l.strip() for l in writing.split("\n")]
+        unused = list(template_lines)
+        for l in body_lines:
+            if l in unused:
+                unused.remove(l)
+                total -= count_words(l)
+        return max(0, total)
+
+    def save(self, entry: Entry) -> Path:
+        if entry.path is None:
+            entry.path = self.path_for(entry.date)
+        entry.write(order=self.trackers.ids)
+        self.index.index_entry(entry)
+        return entry.path
+
+    # ---- logging values --------------------------------------------------
+
+    def tracker(self, tid: str) -> Tracker:
+        t = self.trackers.get(tid)
+        if t is None:
+            raise TrackerError(f"no tracker called {tid!r}")
+        return t
+
+    def log(self, tid: str, raw: Any, d: dt.date | None = None) -> Any:
+        """Set or add to a tracker's value for a day, and save.
+
+        Counters accept "+1" / "-1" to adjust; lists and composites append a
+        new item or session. Returns the stored value.
+        """
+        d = d or dt.date.today()
+        t = self.tracker(tid)
+        entry = self.entry(d, create=True)
+        current = entry.get(tid)
+        if t.type == "counter" and isinstance(raw, str) and raw.strip()[:1] in "+-" and raw.strip()[1:].isdigit():
+            raw = max(0, int(current or 0) + int(raw.strip()))
+        elif t.type in ("list", "files") and raw is not None:
+            new = t.normalize(raw) or []
+            raw = list(current or []) + new
+        elif t.type == "composite" and raw is not None:
+            new = t.normalize(raw) or []
+            raw = list(current or []) + new
+        value = t.normalize(raw)
+        entry.set(tid, value)
+        self.save(entry)
+        return value
+
+    def unset(self, tid: str, d: dt.date | None = None) -> None:
+        entry = self.entry(d or dt.date.today())
+        if entry and tid in entry.meta:
+            entry.set(tid, None)
+            self.save(entry)
+
+    # ---- todos -----------------------------------------------------------
+
+    @property
+    def priority_tags(self) -> list[str]:
+        p = self.settings.get("priority_tags") or []
+        return [str(x).lower().lstrip("#") for x in p][:3] if isinstance(p, list) else []
+
+    def todos(self, *, tag: str | None = None, done: bool | None = False) -> list[dict[str, Any]]:
+        from .entries import DONE_RE, PRIORITY_SYMBOL_RE, TAG_RE, todo_priority
+        import re
+        out = []
+        ptags = self.priority_tags
+        for r in self.index.todos(done=done, tag=tag):
+            all_tags = [t for t in r["tags"].strip(",").split(",") if t]
+            tags = [t for t in all_tags if t not in ptags]   # categories only
+            written = dt.date.fromisoformat(r["date"])
+            done_on = dt.date.fromisoformat(r["done_on"]) if r["done_on"] else (written if r["done"] else None)
+            title = re.sub(r"\s{2,}", " ", TAG_RE.sub("", PRIORITY_SYMBOL_RE.sub(" ", DONE_RE.sub(" ", r["text"])))).strip()
+            out.append({"id": f"{r['date']}:{r['line']}", "date": written,
+                        "line": r["line"], "text": r["text"], "title": title, "done": bool(r["done"]),
+                        "tags": tags, "done_on": done_on, "dated": bool(r["done_on"]),
+                        "priority": todo_priority(r["text"], all_tags, ptags)})
+        return out
+
+    def todos_by_tag(self) -> dict[str, list[dict[str, Any]]]:
+        groups: dict[str, list[dict[str, Any]]] = {}
+        for t in self.todos():
+            for tag in t["tags"] or ["untagged"]:
+                groups.setdefault(tag, []).append(t)
+        return dict(sorted(groups.items(), key=lambda kv: (kv[0] == "untagged", kv[0])))
+
+    def set_todo_priority(self, todo_id: str, level: int) -> None:
+        """Give a todo a priority (3 high, 2 medium, 1 low, 0 none) by rewriting its tag."""
+        from .entries import PRIORITY_SYMBOL_RE, TODO_RE, DONE_RE
+        import re
+        ptags = self.priority_tags
+        if not 0 <= level <= len(ptags):
+            raise EntryError("that priority isn't one of the priority tags")
+        day, line = todo_id.rsplit(":", 1)
+        d, ln = dt.date.fromisoformat(day), int(line)
+        entry = self.entry(d)
+        lines = entry.body.split("\n") if entry else []
+        m = TODO_RE.match(lines[ln]) if 0 <= ln < len(lines) else None
+        if not m:
+            raise EntryError(f"there's no todo at {todo_id}; reload and try again")
+        text = m.group("text")
+        done = DONE_RE.search(text)
+        text = DONE_RE.sub(" ", text)
+        for name in ptags:
+            text = re.sub(rf"(?<![\w&/])#{re.escape(name)}(?![\w-])", " ", text, flags=re.I)
+        text = PRIORITY_SYMBOL_RE.sub(" ", text)
+        text = re.sub(r"\s{2,}", " ", text).strip()
+        if level:
+            text += f" #{ptags[3 - level]}"
+        if done:
+            text += f" ✅ {done.group(1)}"
+        lines[ln] = f"{m.group('indent')}{m.group('bullet')} [{m.group('mark')}] {text}"
+        entry.body = "\n".join(lines)
+        self.save(entry)
+
+    def set_todo(self, todo_id: str, done: bool) -> None:
+        """Tick a todo from the global list; the change goes back to its own day."""
+        try:
+            day, line = todo_id.rsplit(":", 1)
+            d, ln = dt.date.fromisoformat(day), int(line)
+        except ValueError:
+            raise EntryError(f"{todo_id!r} isn't a todo id like 2026-12-25:7") from None
+        entry = self.entry(d)
+        if entry is None:
+            raise EntryError(f"no entry for {d}")
+        row = next((r for r in self.index.todos(done=None) if r["date"] == day and r["line"] == ln), None)
+        entry.set_todo(ln, done, expect_text=row["text"] if row else None, on=dt.date.today())
+        self.save(entry)
+
+    # ---- squares, streaks and stats ----------------------------------------
+
+    def heatmap(self, tid: str, start: dt.date, end: dt.date) -> list[Cell]:
+        t = self.tracker(tid)
+        values = self.index.values(tid, start, end)
+        history = None
+        if t.type == "computed":
+            history = list(self.index.numbers(tid, end - dt.timedelta(days=365), end).values())
+        cells = []
+        d = start
+        while d <= end:
+            v = values.get(d)
+            level, tone = square(t, v, history=history)
+            cells.append(Cell(d, level, tone, v, t.summary(v)))
+            d += dt.timedelta(days=1)
+        return cells
+
+    def active_days(self, tid: str, start: dt.date | None = None, end: dt.date | None = None) -> set[dt.date]:
+        """Days where the tracker shows activity (ticked, more than zero, or logged)."""
+        t = self.tracker(tid)
+        nums = self.index.numbers(tid, start, end)
+        if t.type in ("number", "scale", "choice"):
+            return set(nums)
+        return {d for d, x in nums.items() if x > 0}
+
+    def streak(self, tid: str, today: dt.date | None = None) -> int:
+        """Consecutive active days up to today. Today counts if logged, but an
+        unlogged today doesn't break a streak that ran through yesterday."""
+        today = today or dt.date.today()
+        days = self.active_days(tid, today - dt.timedelta(days=3660), today)
+        d = today if today in days else today - dt.timedelta(days=1)
+        n = 0
+        while d in days:
+            n += 1
+            d -= dt.timedelta(days=1)
+        return n
+
+    def stats(self, tid: str, start: dt.date, end: dt.date) -> dict[str, Any]:
+        t = self.tracker(tid)
+        nums = self.index.numbers(tid, start, end)
+        series = [nums[d] for d in sorted(nums)]
+        span = (end - start).days + 1
+        out: dict[str, Any] = {
+            "tracker": tid, "start": start, "end": end, "days": span,
+            "logged": len(series), "active": len(self.active_days(tid, start, end)),
+        }
+        if series:
+            out.update(total=sum(series), mean=statistics.fmean(series),
+                       min=min(series), max=max(series), first=series[0], last=series[-1],
+                       change=series[-1] - series[0])
+        if t.type == "composite":
+            sessions = self.index.sessions(tid, start, end)
+            out["sessions"] = len(sessions)
+            kinds: dict[str, int] = {}
+            choice = next((f.id for f in t.fields if f.type == "choice"), None)
+            if choice:
+                for _, s in sessions:
+                    k = str(s.get(choice) or "other")
+                    kinds[k] = kinds.get(k, 0) + 1
+                out["by_" + choice] = dict(sorted(kinds.items(), key=lambda kv: -kv[1]))
+        if t.type in ("list", "files"):
+            vals = self.index.values(tid, start, end)
+            out["items"] = [i for d in sorted(vals) for i in (vals[d] or [])]
+        return out
+
+    def word_cuts(self) -> list[float]:
+        """Where the word-count shades change, from the past year of writing."""
+        today = dt.date.today()
+        words = next((t for t in self.trackers if t.source == "word_count"), None)
+        if not words:
+            return []
+        return quartile_cuts(list(self.index.numbers(words.id, today - dt.timedelta(days=365), today).values()))
+
+    # ---- managing trackers -------------------------------------------------
+
+    def rename_tracker(self, old: str, new: str) -> int:
+        """Rename a tracker's id everywhere, including every past entry.
+
+        Returns how many entry files were updated.
+        """
+        data = self.tracker(old).to_dict()
+        data["id"] = new
+        return self.save_tracker(data, original_id=old)["changed"]
+
+    def save_tracker(self, data: dict[str, Any], original_id: str | None = None,
+                     field_renames: dict[str, str] | None = None) -> dict[str, Any]:
+        """Add a tracker, or change one, as the tracker editor does.
+
+        A changed id, and renamed fields of a composite tracker, are renamed in
+        every entry too. Every entry is checked first, so either all of them
+        change or none do. A tracker's type can't change.
+        """
+        new = Tracker.from_dict(data)
+        if original_id is None:
+            if self.trackers.get(new.id):
+                raise TrackerError(f"there's already a tracker called {new.id!r}")
+            self.trackers.trackers.append(new)
+            self.trackers.save(self.trackers_file)
+            self.reload_trackers()
+            return {"tracker": new, "changed": 0}
+
+        old = self.tracker(original_id)
+        if new.type != old.type:
+            raise TrackerError("a tracker's type can't be changed; retire it and make a new one instead")
+        if new.id != old.id and self.trackers.get(new.id):
+            raise TrackerError(f"there's already a tracker called {new.id!r}")
+        renames = {o: n for o, n in (field_renames or {}).items() if o != n}
+        if renames:
+            # A field can be renamed, or merged into another: including one
+            # found only in your notes, like an old field taken off the tracker.
+            new_ids = {f.id for f in new.fields}
+            bad = [o for o, n in renames.items() if n not in new_ids or not ID_RE.match(str(o))]
+            if bad:
+                raise TrackerError(f"can't rename field {', '.join(bad)}")
+
+        # Work out every change first; write only if all of them can be made.
+        planned: list[Entry] = []
+        for d, path in self.index.iter_files():
+            e = Entry.read(path, date=d)
+            touched = False
+            if new.id != old.id and old.id in e.meta:
+                if new.id in e.meta:
+                    raise EntryError(f"{path.name} already has a {new.id!r} value; fix it by hand first")
+                e.meta = {(new.id if k == old.id else k): v for k, v in e.meta.items()}
+                if e.file_keys:
+                    e.file_keys = [new.id if k == old.id else k for k in e.file_keys]
+                touched = True
+            sessions = e.meta.get(new.id)
+            if renames and isinstance(sessions, list):
+                for sess in sessions:
+                    if not isinstance(sess, dict):
+                        continue
+                    for o, n in renames.items():
+                        if o in sess:
+                            if n in sess and sess[n] not in (None, ""):
+                                # Both have something: keep both, joined.
+                                a, b = str(sess[n]), str(sess.pop(o))
+                                if b and b != a:
+                                    sess[n] = f"{a} · {b}"
+                            else:
+                                sess.pop(n, None)
+                                items = [(n if k == o else k, v) for k, v in sess.items()]
+                                sess.clear()
+                                sess.update(items)
+                            touched = True
+            if touched:
+                planned.append(e)
+        order = [new.id if i == old.id else i for i in self.trackers.ids]
+        for e in planned:
+            e.write(order=order)
+        i = self.trackers.trackers.index(old)
+        self.trackers.trackers[i] = new
+        self.trackers.save(self.trackers_file)
+        self.reload_trackers()
+        return {"tracker": new, "changed": len(planned)}
+
+    def reorder_trackers(self, ids: list[str]) -> None:
+        if sorted(ids) != sorted(self.trackers.ids):
+            raise TrackerError("the new order must list every tracker once")
+        by_id = {t.id: t for t in self.trackers}
+        self.trackers.trackers = [by_id[i] for i in ids]
+        self.trackers.save(self.trackers_file)
+        self.reload_trackers()
+
+    def refresh_trackers(self) -> str | None:
+        """Re-read trackers.yaml if it was edited by hand since it was read.
+
+        Returns a description of the problem if the file can't be used; the
+        trackers read before then stay in use.
+        """
+        try:
+            mtime = self.trackers_file.stat().st_mtime_ns
+        except OSError:
+            return None
+        if mtime == getattr(self, "_trackers_mtime", None):
+            return getattr(self, "trackers_error", None)
+        self._trackers_mtime = mtime
+        try:
+            fresh = TrackerSet.load(self.trackers_file)
+        except (TrackerError, yaml.YAMLError, AttributeError, TypeError) as e:
+            self.trackers_error = f"trackers.yaml couldn't be used, so the last good version is in use: {e}"
+            return self.trackers_error
+        self.trackers_error = None
+        if [t.to_dict() for t in fresh] != [t.to_dict() for t in self.trackers]:
+            self.trackers = fresh
+            self.index.trackers = fresh
+            self.index.sync(full=True)
+        return None
+
+    def remove_fields(self, tid: str, field_ids: list[str]) -> list[str]:
+        """Stop showing some of a composite tracker's fields.
+
+        Values already logged for them stay in the entry files untouched.
+        Returns the fields that were removed.
+        """
+        t = self.tracker(tid)
+        if t.type != "composite":
+            raise TrackerError(f"{t.name} has no fields; only composite trackers do")
+        known = {f.id for f in t.fields}
+        field_ids = [f for f in field_ids if f in known]   # ones already gone are fine
+        if not field_ids:
+            return []
+        if t.square.get("field") in field_ids:
+            raise TrackerError(f"{t.square['field']} sets the colour of {t.name}'s squares; "
+                               "change square.field in trackers.yaml first")
+        if len(set(field_ids)) >= len(t.fields):
+            raise TrackerError(f"{t.name} needs at least one field")
+        t.fields = [f for f in t.fields if f.id not in field_ids]
+        self.trackers.save(self.trackers_file)
+        self.reload_trackers()
+        return list(dict.fromkeys(field_ids))
+
+    def rename_field(self, tid: str, old: str, new: str) -> int:
+        """Rename one of a composite tracker's fields, here and in every logged session.
+
+        If the tracker no longer lists the old field, the new one is added as a
+        text field, and sessions logged with the old name are still renamed.
+        Returns how many entry files changed.
+        """
+        from .trackers import Field
+        t = self.tracker(tid)
+        if t.type != "composite":
+            raise TrackerError(f"{t.name} has no fields; only composite trackers do")
+        if not ID_RE.match(new):
+            raise TrackerError(f"{new!r} isn't a valid field name (lowercase letters, digits, underscores)")
+        f = t.get_field(old)
+        if t.get_field(new) and f:
+            raise TrackerError(f"{t.name} already has a field called {new!r}")
+        if f:
+            f.id = new
+            if t.square.get("field") == old:
+                t.square["field"] = new
+        elif not t.get_field(new):
+            t.fields.append(Field(new, "text"))
+        changed = 0
+        for d, path in self.index.iter_files():
+            e = Entry.read(path, date=d)
+            sessions = e.meta.get(tid)
+            if not isinstance(sessions, list):
+                continue
+            touched = False
+            for sess in sessions:
+                if isinstance(sess, dict) and old in sess and new not in sess:
+                    items = [(new if k == old else k, v) for k, v in sess.items()]
+                    sess.clear()
+                    sess.update(items)
+                    touched = True
+            if touched:
+                e.write(order=self.trackers.ids)
+                changed += 1
+        self.trackers.save(self.trackers_file)
+        self.reload_trackers()
+        return changed
+
+    def retire_tracker(self, tid: str, retired: bool = True) -> None:
+        self.tracker(tid).retired = retired
+        self.trackers.save(self.trackers_file)
+        self.reload_trackers()
+
+    def add_tracker(self, data: dict[str, Any]) -> Tracker:
+        t = Tracker.from_dict(data)
+        if self.trackers.get(t.id):
+            raise TrackerError(f"there's already a tracker called {t.id!r}")
+        self.trackers.trackers.append(t)
+        self.trackers.save(self.trackers_file)
+        self.reload_trackers()
+        return t

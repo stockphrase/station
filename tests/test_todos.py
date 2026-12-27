@@ -1,0 +1,87 @@
+import datetime as dt
+import tempfile
+import unittest
+from pathlib import Path
+
+from station.dashboard import todo_report
+from station.entries import Entry, count_words, parse_todos
+from station.journal import Journal
+
+D = dt.date(2026, 12, 14)   # a Monday
+
+
+class TodoTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.j = Journal.create(base / "J", cache=base / "cache")
+        self.j.set_setting("entry_template", "")
+        self.j.save(Entry(date=D, meta={"date": D}, body=(
+            "- [ ] Plant garlic #garden\n- [x] Rake leaves #garden ✅ 2026-12-16\n"
+            "- [x] Send draft #work\n- [ ] Call Sam")))
+        self.j.save(Entry(date=D + dt.timedelta(days=20), meta={"date": D + dt.timedelta(days=20)},
+                          body="- [x] Budget #work ✅ 2027-01-04"))
+        self.j.sync()
+
+    def tearDown(self):
+        self.j.close()
+        self.tmp.cleanup()
+
+    def test_done_dates(self):
+        t = parse_todos("- [x] Rake leaves #garden ✅ 2026-12-16", D)[0]
+        self.assertEqual((t.done_on, t.title, t.tags), (dt.date(2026, 12, 16), "Rake leaves", ["garden"]))
+        self.assertEqual(count_words("- [x] Rake leaves ✅ 2026-12-16"), 2)
+
+    def test_ticking_adds_and_removes_the_date(self):
+        tid = next(t["id"] for t in self.j.todos() if t["title"] == "Plant garlic")
+        self.j.set_todo(tid, True)
+        body = self.j.entry(D).body
+        self.assertIn(f"- [x] Plant garlic #garden ✅ {dt.date.today().isoformat()}", body)
+        self.j.set_todo(tid, False)
+        self.assertIn("- [ ] Plant garlic #garden\n", self.j.entry(D).body + "\n")
+
+    def test_priorities(self):
+        d2 = D + dt.timedelta(days=1)
+        self.j.save(Entry(date=d2, meta={"date": d2}, body=(
+            "- [ ] Pay the plumber #home #high\n- [ ] Order bulbs #garden ⏬\n- [ ] Book flights #work 🔼")))
+        self.j.sync()
+        by = {t["title"]: t for t in self.j.todos()}
+        self.assertEqual(by["Pay the plumber"]["priority"], 3)
+        self.assertEqual(by["Pay the plumber"]["tags"], ["home"])            # #high isn't a category
+        self.assertEqual(by["Order bulbs"]["priority"], 1)                    # Obsidian Tasks symbol
+        self.assertEqual(by["Book flights"]["priority"], 2)
+        self.assertEqual(by["Plant garlic"]["priority"], 0)
+        r = todo_report(self.j, dt.date(2026, 12, 1), dt.date(2026, 12, 31), dt.date(2026, 12, 31))
+        self.assertNotIn("high", [g["tag"] for g in r["tags"]])
+        self.assertEqual(r["priorities"]["open"], {"3": 1, "2": 1, "1": 1})
+        # Changing a priority rewrites the tag, keeping the done date in place.
+        tid = by["Plant garlic"]["id"]
+        self.j.set_todo_priority(tid, 2)
+        self.assertIn("- [ ] Plant garlic #garden #medium", self.j.entry(D).body)
+        self.j.set_todo_priority(by["Order bulbs"]["id"], 3)
+        self.assertIn("- [ ] Order bulbs #garden #high", self.j.entry(d2).body)
+        self.j.set_todo_priority(by["Pay the plumber"]["id"], 0)
+        self.assertIn("- [ ] Pay the plumber #home\n", self.j.entry(d2).body)
+        rake = next(t for t in self.j.todos(done=None) if t["title"] == "Rake leaves")
+        self.j.set_todo_priority(rake["id"], 1)
+        self.assertIn("- [x] Rake leaves #garden #low ✅ 2026-12-16", self.j.entry(D).body)
+
+    def test_report(self):
+        r = todo_report(self.j, dt.date(2026, 12, 1), dt.date(2026, 12, 31), dt.date(2026, 12, 31))
+        tags = {g["tag"]: g for g in r["tags"]}
+        self.assertEqual(tags["garden"], {"tag": "garden", "open": 1, "added": 2, "done": 1})
+        self.assertEqual(tags["work"]["done"], 1)        # undated: counted on its note's day, Dec 14
+        self.assertEqual(tags["untagged"]["open"], 1)
+        self.assertEqual(r["unit"], "day")
+        self.assertEqual(r["series"][15]["counts"], {"garden": 1})   # Dec 16
+        self.assertEqual(r["totals"], {"open": 2, "done": 2, "added": 4})
+        self.assertEqual([x["title"] for x in r["done"]], ["Rake leaves", "Send draft"])
+        y = todo_report(self.j, dt.date(2026, 1, 1), dt.date(2027, 12, 31))
+        self.assertEqual(y["unit"], "month")
+        q = todo_report(self.j, dt.date(2026, 12, 1), dt.date(2027, 2, 28))
+        self.assertEqual(q["unit"], "week")
+        self.assertEqual(q["series"][0]["start"], "2026-12-01")      # weeks are cut to the range
+
+
+if __name__ == "__main__":
+    unittest.main()

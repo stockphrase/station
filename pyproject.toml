@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "station"
+version = "0.17.2"
+description = "A markdown journal with trackers, a dashboard and reports"
+requires-python = ">=3.10"
+dependencies = ["PyYAML>=6.0"]
+
+[project.optional-dependencies]
+# The app's own window. Without it, Station opens in your browser.
+window = ["pywebview[qt]>=5"]
+
+[project.scripts]
+station = "station.cli:main"
+
+# The web and fonts folders hold the app's page files and bundled fonts.
+[tool.setuptools]
+packages = ["station", "station.web", "station.web.fonts", "station.web.vendor"]
+
+[tool.setuptools.package-data]
+"station.web" = ["*.html", "*.css", "*.js", "*.svg", "*.png"]
+"station.web.fonts" = ["*.ttf", "*.txt"]
+"station.web.vendor" = ["*.js", "*.css", "*.txt"]
