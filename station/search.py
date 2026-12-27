@@ -15,24 +15,28 @@ of tracker values (reading items, exercise notes) are all searched.
 
 from __future__ import annotations
 
-import datetime as dt
 import json
 import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from .entries import TAG_RE
+from .entries import DONE_RE, TAG_RE
 
+# An @mention: @ then a letter, not straight after a letter, @, . or / (so e-mail addresses don't count).
 MENTION_RE = re.compile(r"(?<![\w@./])@([A-Za-z][\w-]*)")
+# One part of a search: an optional minus, then either "a quoted phrase" or a single word.
 TOKEN_RE = re.compile(r'(-?)"([^"]+)"|(-?)(\S+)')
 
 
 @dataclass
 class Query:
+    """A search, split into its parts: words, phrases, #tags and @mentions, each wanted or left
+    out."""
     terms: list[tuple[bool, re.Pattern, str]] = field(default_factory=list)   # (wanted, pattern, shown as)
 
     @classmethod
     def parse(cls, text: str) -> "Query":
+        """Split what was typed into the search box into its parts."""
         q = cls()
         for m in TOKEN_RE.finditer(text.strip()):
             if m.group(2) is not None:
@@ -55,12 +59,15 @@ class Query:
 
     @property
     def empty(self) -> bool:
+        """True when nothing is being looked for (only things to leave out, or nothing at all)."""
         return not any(wanted for wanted, _, _ in self.terms)
 
     def matches(self, text: str) -> bool:
+        """True if the text has everything wanted and nothing left out."""
         return all(bool(p.search(text)) == wanted for wanted, p, _ in self.terms)
 
     def spans(self, text: str) -> list[tuple[int, int]]:
+        """Where each wanted thing appears in the text, for highlighting."""
         out = []
         for wanted, p, _ in self.terms:
             if wanted:
@@ -75,7 +82,7 @@ def plain(body: str) -> str:
         line = re.sub(r"^\s*#{1,6}\s+", "", line)
         line = re.sub(r"^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?", "", line)
         line = re.sub(r"^\s*>\s?", "", line)
-        line = re.sub(r"\s*✅\s*\d{4}-\d{2}-\d{2}", "", line)
+        line = DONE_RE.sub(" ", line).rstrip()
         line = re.sub(r"!\[\[[^\]]*\]\]", "", line)
         line = re.sub(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]", r"\1", line)
         line = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", line)
@@ -155,6 +162,8 @@ def _field_text(j, meta: dict) -> list[tuple[str, str]]:
 
 
 def search(j, text: str, limit: int = 200) -> dict[str, Any]:
+    """Search every note and todo, returning matches with highlighted snippets (or, for an empty
+    search, every tag and mention)."""
     q = Query.parse(text)
     rows = list(j.index.db.execute(
         "SELECT e.date, e.body, e.words FROM entries e WHERE e.error IS NULL ORDER BY e.date DESC"))

@@ -1,3 +1,17 @@
+/* Station's styles: how every part of the page looks.
+
+   Colours never appear here as fixed values for the parts that follow the
+   theme. They're CSS variables, like var(--accent) or var(--card), which
+   /theme.css sets from the chosen theme file (see themes.py's css_variables).
+   Changing a theme's colours therefore changes the whole app without touching
+   this file.
+
+   The sections, in order: fonts and basics, the top bar, the journal (writing
+   area, CodeMirror editor and markdown styles, tracker panel), the dashboard
+   (range bar, split-flap tiles, heatmaps, full view), todos and priorities,
+   the Todos page, search, the list of entries, the tracker editor, menus and
+   Settings, and finally adjustments for narrow windows. */
+
 @font-face { font-family: "DM Sans"; src: url("/static/fonts/DMSans.ttf") format("truetype"); font-weight: 100 1000; font-style: normal; }
 @font-face { font-family: "DM Sans"; src: url("/static/fonts/DMSans-Italic.ttf") format("truetype"); font-weight: 100 1000; font-style: italic; }
 @font-face { font-family: "Anonymous Pro"; src: url("/static/fonts/AnonymousPro-Regular.ttf") format("truetype"); font-weight: 400; }
@@ -432,12 +446,6 @@ a.mc:hover, a.mc:focus-visible { outline: 2px solid var(--text); outline-offset:
 .todo-list { list-style: none; margin: 0; padding: 0; }
 .todo { display: flex; align-items: baseline; gap: 10px; padding: 5px 0; font-size: 14px; transition: opacity 0.3s; }
 .todo.is-done { opacity: 0.4; text-decoration: line-through; }
-.todo-check { display: flex; align-items: baseline; gap: 9px; flex: 1; min-width: 0; cursor: pointer; }
-.todo-check input {
-  appearance: none; -webkit-appearance: none; flex: none; margin: 0; position: relative; top: 2px;
-  width: 15px; height: 15px; border: 1.5px solid var(--md-list-marker); border-radius: 3px; cursor: pointer;
-}
-.todo-check input:checked { background: var(--md-list-marker); }
 .todo-day { font-size: 12px; color: var(--muted); text-decoration: none; white-space: nowrap; }
 .todo-day:hover { color: var(--accent); }
 .more-btn { margin: 2px 0 6px 18px; padding: 2px 6px; font-size: 12px; }
@@ -521,7 +529,6 @@ a.mc:hover, a.mc:focus-visible { outline: 2px solid var(--text); outline-offset:
   background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.25); display: grid;
 }
-.spell-list { display: grid; padding-bottom: 4px; margin-bottom: 4px; border-bottom: 1px solid var(--border); font-size: 13px; color: var(--muted); }
 .spell-item { border: 0; background: transparent; color: var(--text); text-align: left; padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 14px; }
 .spell-item:hover, .spell-item:focus-visible { background: var(--empty); outline: none; }
 .spell-sugg { font-weight: 500; }
@@ -665,8 +672,12 @@ mark { background: color-mix(in srgb, var(--accent) 30%, transparent); color: va
   min-height: 0; overflow-y: auto; padding: 6px 4px 12px 0;
   font-size: 13px;
 }
-.tree-head { display: flex; align-items: center; justify-content: space-between; padding: 0 0 6px 6px; }
+.tree-head {
+  display: flex; align-items: center; justify-content: space-between; padding: 0 0 6px 6px;
+  position: sticky; top: -6px; z-index: 2; background: var(--background);   /* stays in view while the list scrolls */
+}
 .tree-head .card-title { margin: 0; }
+.tree-tools { display: flex; gap: 2px; }
 .day.tree-hidden .tree { padding: 6px 0; overflow: visible; }
 .tree-fold > summary {
   list-style: none; cursor: pointer; display: flex; align-items: center; gap: 6px;

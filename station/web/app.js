@@ -1,18 +1,36 @@
 "use strict";
+/* The main script of Station's page: the Journal (writing area and tracker
+   panel), saving, Settings, and the helpers every other script uses.
 
+   How the page's scripts fit together: index.html loads them one after
+   another (menu.js, editor.js, dashboard.js, trackers.js, todos.js, search.js,
+   tree.js, then this one). They aren't modules: each one's top-level
+   functions and variables are shared by all of them. So dashboard.js can call
+   h() and api(), which are defined here, and this file can call showDashboard(),
+   which is defined there. start(), at the very bottom, runs when the page opens.
+
+   The page never touches files itself. It asks Station's server for what it
+   needs with api("GET", "day/2026-12-25") and sends changes back with
+   api("PUT", …); the server reads and writes the notes. "use strict" (above)
+   makes JavaScript report some common mistakes instead of ignoring them. */
+
+// The secret that proves requests come from this page (see server.py's _token_ok).
 const TOKEN = document.querySelector('meta[name="station-token"]').content;
+// Shorthand for finding one element on the page by its CSS selector, like $("#status").
 const $ = (sel) => document.querySelector(sel);
 
 const ICONS = {
   left: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg>',
   right: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 3 5 5-5 5"/></svg>',
   x: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
+  collapse: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 8 6l3.5-3.5"/><path d="M4.5 13.5 8 10l3.5 3.5"/></svg>',
   link: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6.5 9.5l3-3"/><path d="M7 4.5l1.2-1.2a2.6 2.6 0 0 1 3.7 3.7L10.7 8.2"/><path d="M9 11.5l-1.2 1.2a2.6 2.6 0 0 1-3.7-3.7L5.3 7.8"/></svg>',
   plus: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>',
   minus: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 8h10"/></svg>',
   settings: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 4.5h6M12 4.5h1.5M2.5 11.5h1.5M7.5 11.5h6"/><circle cx="10.2" cy="4.5" r="1.7"/><circle cx="5.8" cy="11.5" r="1.7"/></svg>',
 };
 
+// Everything about the day being edited, kept in one place.
 const state = {
   trackers: [],
   settings: {},
@@ -33,6 +51,10 @@ const state = {
 
 // ---- helpers ------------------------------------------------------------------
 
+// Make a page element. h("a", { href: "#/", class: "x" }, "text") makes
+// <a href="#/" class="x">text</a>. Attributes starting with "on" become event
+// handlers (onclick: …), "html" sets raw HTML (only ever used for fixed icons,
+// never for anything from a note), and children can be text or other elements.
 function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -50,6 +72,8 @@ function h(tag, attrs = {}, ...children) {
   return el;
 }
 
+// Ask Station's server something: send a request to /api/… with the secret token, and read the
+// JSON answer.
 async function api(method, path, body, opts = {}) {
   const res = await fetch("/api/" + path, {
     method,
@@ -65,23 +89,28 @@ async function api(method, path, body, opts = {}) {
   return { status: res.status, data };
 }
 
+// Turn "2026-12-25" into a JavaScript date (at midnight, local time).
 function parseDate(s) {
   const [y, m, d] = s.split("-").map(Number);
   return new Date(y, m - 1, d);
 }
+// Turn a JavaScript date into "2026-12-25".
 function isoDate(dt) {
   const p = (n) => String(n).padStart(2, "0");
   return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}`;
 }
+// The date some number of days before or after another, both as "2026-12-25".
 function shift(s, days) {
   const dt = parseDate(s);
   dt.setDate(dt.getDate() + days);
   return isoDate(dt);
 }
+// A number for display: 7 rather than 7.0, and at most two decimals.
 function fmtNum(v) {
   return typeof v === "number" ? (Number.isInteger(v) ? String(v) : String(+v.toFixed(2))) : String(v);
 }
 
+// Show a short message at the top right (in red if it's a problem).
 function setStatus(text, isError = false) {
   const el = $("#status");
   el.textContent = text;
@@ -105,6 +134,7 @@ function currentRoute() {
   return { view: "dash" };  // #/ and #/tracker/<id>
 }
 
+// Show whichever page the address (#/…) asks for: dashboard, a day, todos, trackers or search.
 async function route() {
   const r = currentRoute();
   if (r.view === "journal") {
@@ -129,6 +159,7 @@ async function route() {
   }
 }
 
+// Show one of the main pages and hide the others, and mark its tab.
 function setView(view) {
   state.view = view;
   $("#dash").hidden = view !== "dash";
@@ -150,6 +181,8 @@ function setView(view) {
   }
 }
 
+// Load a day from the server and fill in the journal page: the writing, the panel and the list
+// of entries.
 async function showDay(date) {
   await flush();
   const { data } = await api("GET", "day/" + date);
@@ -186,6 +219,7 @@ async function showDay(date) {
   if (date === state.today || !data.exists) editor.focus();
 }
 
+// Show the day's date in the top bar, with the arrows and Today link as they should be.
 function renderTitle() {
   const dt = parseDate(state.date);
   $("#dow").textContent = dt.toLocaleDateString(undefined, { weekday: "long" });
@@ -204,6 +238,7 @@ function renderTitle() {
   title.setAttribute("aria-label", `${$("#dow").textContent} ${$("#md").textContent}${state.date === state.today ? ", today" : ""}. Pick a date`);
 }
 
+// Show the word count and open-todo count under the writing.
 function renderFooter(data) {
   const w = data.words || 0;
   $("#words").textContent = w === 1 ? "1 word" : `${w.toLocaleString()} words`;
@@ -220,6 +255,7 @@ function edited() {
   state.timer = setTimeout(save, 400);
 }
 
+// Everything about the day being edited that's sent to the server when saving.
 function payload(force = false) {
   const values = {};
   for (const t of state.trackers) if (t.input) values[t.id] = state.values[t.id] ?? null;
@@ -227,6 +263,8 @@ function payload(force = false) {
            todos: (state.todos || []).map((t) => ({ text: t.text, done: t.done, done_on: t.done_on })) };
 }
 
+// Send the day to the server to be saved, then show whether that worked (or that the file
+// changed elsewhere).
 async function save(force = false, keepalive = false) {
   clearTimeout(state.timer);
   if (state.saving) await state.saving;
@@ -241,7 +279,6 @@ async function save(force = false, keepalive = false) {
       if (status === 409) {
         $("#conflict").hidden = false;
         setStatus("Not saved", true);
-        state.conflict = data.current;
         return;
       }
       const created = !state.mtime && data.exists;
@@ -265,6 +302,7 @@ async function save(force = false, keepalive = false) {
   return state.saving;
 }
 
+// Save straight away if there are unsaved changes (used before leaving a day).
 async function flush() {
   if (state.date && state.version !== state.savedVersion) await save();
   else if (state.saving) await state.saving;
@@ -281,6 +319,7 @@ function setValue(t, value, { rerender = true } = {}) {
   if (rerender) renderTracker(t);
 }
 
+// Build the tracker panel: a section for each tracker, then the day's todos.
 function renderPanel() {
   const panel = $("#panel");
   panel.replaceChildren();
@@ -301,6 +340,7 @@ function renderPanel() {
   }
 }
 
+// The top line of a tracker's section: its name, its value, and a button to clear it.
 function head(t, valueText, { forId, clear = true } = {}) {
   const set = state.values[t.id] !== undefined;
   return h("div", { class: "tr-head" },
@@ -312,6 +352,7 @@ function head(t, valueText, { forId, clear = true } = {}) {
     }) : null);
 }
 
+// Show (or hide) the message under any tracker whose value couldn't be saved.
 function renderErrors() {
   for (const t of state.trackers) {
     const sec = document.getElementById("tr-" + t.id);
@@ -323,6 +364,7 @@ function renderErrors() {
   }
 }
 
+// Redraw one tracker's section of the panel.
 function renderTracker(t) {
   const sec = document.getElementById("tr-" + t.id);
   if (!sec) return;
@@ -542,31 +584,37 @@ function linkify(text) {
 
 const TAG_PATTERN = /(?<![\w&\/])#([A-Za-z][\w-]*)/g;
 
+// Split a todo's text into its title, its tags and its priority.
 function todoParts(text) {
   const tags = [...text.matchAll(TAG_PATTERN)].map((m) => m[1]);
-  const title = text.replace(TAG_PATTERN, "").replace(/[🔺⏫🔼🔽⏬]\uFE0F?/g, "").replace(/\s{2,}/g, " ").trim();
+  // The "u" flag matters: without it, these emoji are matched as halves, and
+  // unrelated emoji (😀, 🎉) would be mistaken for priority symbols and broken.
+  const title = text.replace(TAG_PATTERN, "").replace(/[🔺⏫🔼🔽⏬]\uFE0F?/gu, "").replace(/\s{2,}/g, " ").trim();
   const names = state.priorityTags || ["high", "medium", "low"];
   let priority = 0;
   names.forEach((n, i) => { if (!priority && tags.map((t) => t.toLowerCase()).includes(n)) priority = 3 - i; });
-  if (!priority) { if (/[🔺⏫]/.test(text)) priority = 3; else if (/🔼/.test(text)) priority = 2; else if (/[🔽⏬]/.test(text)) priority = 1; }
+  if (!priority) { if (/[🔺⏫]/u.test(text)) priority = 3; else if (/🔼/u.test(text)) priority = 2; else if (/[🔽⏬]/u.test(text)) priority = 1; }
   const names_ = names.map((n) => n.toLowerCase());
   return { title, tags: tags.filter((t) => !names_.includes(t.toLowerCase())), priority };
 }
 
+// A todo's text with its priority tag changed (3 high, 2 medium, 1 low, 0 none).
 function withPriority(text, level) {
   const names = state.priorityTags || ["high", "medium", "low"];
-  let out = text.replace(/[🔺⏫🔼🔽⏬]\uFE0F?/g, "");
+  let out = text.replace(/[🔺⏫🔼🔽⏬]\uFE0F?/gu, "");
   for (const n of names) out = out.replace(new RegExp(`(?<![\\w&/])#${n}(?![\\w-])`, "gi"), "");
   out = out.replace(/\s{2,}/g, " ").trim();
   return level ? `${out} #${names[3 - level]}` : out;
 }
 
+// Change the day's todos, mark the day as needing saving, and redraw them.
 function changeTodos(fn) {
   fn(state.todos);
   edited();
   renderDayTodos();
 }
 
+// Draw the Todos section of the panel: each todo, and the box for adding one.
 function renderDayTodos() {
   const sec = document.getElementById("tr-todos");
   if (!sec) return;
@@ -645,6 +693,8 @@ async function loadFileInfo(refs) {
   } catch { /* the list still shows names */ }
 }
 
+// Send files chosen with Add files… (or dropped from another program) to be copied into the
+// attachments.
 async function attachFiles(t, files) {
   for (const f of files) {
     setStatus(`Adding ${f.name}…`);
@@ -660,6 +710,7 @@ async function attachFiles(t, files) {
   }
 }
 
+// Ask the server to copy files dropped from the Files app, by their file:// addresses.
 async function attachPaths(t, uris) {
   for (const uri of uris) {
     try {
@@ -669,6 +720,7 @@ async function attachPaths(t, uris) {
   }
 }
 
+// Add a newly copied file to the day's attachments list.
 function addAttachment(t, data) {
   fileInfo[data.ref] = data.info;
   fileLinks[data.ref] = data.link;
@@ -676,6 +728,7 @@ function addAttachment(t, data) {
   setValue(t, [...refs, data.ref]);
 }
 
+// One session of a session tracker as a line, like "Run · 30 min · 3 mi".
 function sessionSummary(t, s) {
   const bits = [];
   for (const f of t.fields) {
@@ -690,8 +743,11 @@ function sessionSummary(t, s) {
   bits.forEach((b, i) => { if (i) out.append(" · "); out.append(b); });
   return out;
 }
+// Text with its first letter in capitals.
 const cap = (s) => String(s).charAt(0).toUpperCase() + String(s).slice(1);
 
+// The little form for adding or editing a session (its fields, and Add / Save / Cancel /
+// Delete).
 function sessionForm(t, sessions, index) {
   const current = index === null ? {} : sessions[index];
   const inputs = {};
@@ -748,6 +804,8 @@ function sessionForm(t, sessions, index) {
   return form;
 }
 
+// Ask the server to open a link (web, Zotero, Obsidian, a file …) with the desktop's usual
+// program.
 async function openLink(url) {
   try {
     const { data } = await api("POST", "open", { url });
@@ -769,17 +827,20 @@ async function loadSpelling() {
   } catch { editor.setSpelling(null); }
 }
 
+// Apply settings that change the page itself, such as the writing font.
 function applySettings() {
   document.body.dataset.font = state.settings.writing_font || "mono";
   if (editor) setTimeout(() => editor.refresh(), 50);  // fonts change line heights
 }
 
+// Load the colour theme again (after it's changed in Settings).
 function reloadTheme() {
   const link = $("#theme-css");
   link.addEventListener("load", () => editor && editor.refresh(), { once: true });
   link.href = "/theme.css?v=" + Date.now();
 }
 
+// Fill in the Settings dialog with the current settings and open it.
 function openSettings() {
   const s = state.settings;
   const opts = (sel, value) => {
@@ -793,6 +854,7 @@ function openSettings() {
   opts($("#set-dark"), s.dark_theme);
   $("#set-follow").checked = !!s.follow_system;
   $("#set-dtodos").value = s.dashboard_todos ?? 5;
+  $("#set-done").value = s.done_style || "plain";
   $("#set-drecent").value = s.dashboard_recent ?? 6;
   $("#follow-pair").hidden = !s.follow_system;
   $("#set-theme").closest("label").hidden = !!s.follow_system;
@@ -800,6 +862,7 @@ function openSettings() {
   $("#settings").showModal();
 }
 
+// Save one setting on the server, then apply it to the page.
 async function changeSetting(key, value) {
   try {
     const { data } = await api("PUT", "settings", { [key]: value });
@@ -820,6 +883,8 @@ function go(date) {
   location.hash = "#/day/" + date;
 }
 
+// Set everything up when the page first opens: read the setup from the server, connect the
+// buttons, show the first page.
 async function start() {
   $("#prev").innerHTML = ICONS.left;
   $("#next").innerHTML = ICONS.right;
@@ -866,6 +931,7 @@ async function start() {
   $("#set-follow").addEventListener("change", (e) => changeSetting("follow_system", e.target.checked));
   $("#set-font").addEventListener("change", (e) => changeSetting("writing_font", e.target.value));
   $("#set-spell").addEventListener("change", (e) => changeSetting("spellcheck", e.target.value));
+  $("#set-done").addEventListener("change", (e) => changeSetting("done_style", e.target.value));
   for (const [id, key] of [["#set-dtodos", "dashboard_todos"], ["#set-drecent", "dashboard_recent"]]) {
     $(id).addEventListener("change", (e) => {
       const n = Math.max(0, Math.min(50, Math.round(Number(e.target.value) || 0)));

@@ -33,6 +33,8 @@ SECTION_HEADING = "## From jrnl"
 
 @dataclass
 class JrnlEntry:
+    """One entry from a jrnl export: when it was written, its title, its text, and whether it
+    was starred."""
     when: dt.datetime
     has_time: bool
     title: str
@@ -41,6 +43,7 @@ class JrnlEntry:
 
     @property
     def heading(self) -> str:
+        """The section heading the entry gets in its daily note, like '## 8:39 AM · Revenge'."""
         if self.has_time:
             hour = self.when.hour % 12 or 12
             t = f"{hour}:{self.when.minute:02d} {'AM' if self.when.hour < 12 else 'PM'}"
@@ -48,7 +51,8 @@ class JrnlEntry:
             t = ""
         title = self.title.strip()
         parts = [p for p in (t, title) if p]
-        return "## " + " · ".join(parts) + (" ⭐" if self.starred else "") if parts else "## Entry"
+        # A starred entry gets a #starred tag, so starred entries can be searched for.
+        return "## " + " · ".join(parts) + (" #starred" if self.starred else "") if parts else "## Entry"
 
 
 def parse_jrnl(text: str) -> tuple[list[JrnlEntry], list[str]]:
@@ -59,6 +63,8 @@ def parse_jrnl(text: str) -> tuple[list[JrnlEntry], list[str]]:
     lines: list[str] = []
 
     def finish():
+        """Store the entry that has just been read, now that the next one (or the end of the
+        file) has started."""
         if current is None:
             return
         body = "\n".join(lines).strip("\n")
@@ -98,6 +104,8 @@ def parse_jrnl(text: str) -> tuple[list[JrnlEntry], list[str]]:
 
 
 def _when(m: re.Match) -> tuple[dt.datetime, bool] | None:
+    """The date and time from an entry's [brackets], or None if they aren't a real date and
+    time."""
     try:
         y, mo, d = (int(x) for x in re.split(r"[-/.]", m.group("date")))
         day = dt.date(y, mo, d)
@@ -121,6 +129,7 @@ def _when(m: re.Match) -> tuple[dt.datetime, bool] | None:
 
 
 def _section(e: JrnlEntry) -> str:
+    """An entry as a section of a daily note: its heading, then its text."""
     return f"{e.heading}\n\n{e.body}".rstrip() if e.body else e.heading
 
 

@@ -9,6 +9,9 @@ Station has a dashboard, a journal and a tracker editor. Reports with export
 are still to come. (It was called Lantern until version 0.11; it carries
 your setup over by itself.)
 
+If you'd like to read or change the code, start with [HOW-IT-WORKS.md](HOW-IT-WORKS.md),
+a guide to how the pieces fit together.
+
 ## Install (Pop!_OS)
 
 ```bash
@@ -60,14 +63,50 @@ todos are on the right (under the tiles in a narrower window), grouped by
 tag with the newest first; tick one and
 it's marked done in the entry where you wrote it.
 
+### Todos
+
+The **Todos** page uses the same ranges as the dashboard. For each tag it
+shows how many todos you finished in the range, how many were added, and how
+many are still open; a chart of what you finished, by day, week or month and
+coloured by tag; and every open and finished todo. In every list of todos,
+only the checkbox ticks a todo; click its text to open the day it was written.
+
+Give a todo a priority with a tag: `#high`, `#medium` or `#low`, as in
+`- [ ] Pay the plumber #home #high`. Higher priorities come first everywhere,
+and priority tags aren't counted as categories. A coloured dot beside each todo
+shows its priority (red high, amber medium, grey low); click it to change the
+priority, and Station rewrites the tag in the note. The Obsidian Tasks plugin's
+priority symbols work too, if a note has them. To use other tag names, change
+`priority_tags` in `settings.yaml`, highest first:
+
+```yaml
+priority_tags: [p1, p2, p3]
+```
+
+When you tick a todo in Station, it adds the day you did it, as
+`- [x] Plant garlic #garden (done 2026-12-26)`; unticking removes it. A todo
+ticked without a date, for instance by hand, counts as done on the day of its
+note. If you use an Obsidian plugin that tracks done dates, choose its form
+under **Done dates** in Settings: the Tasks plugin's `✅ 2026-12-26` or
+Dataview's `[completion:: 2026-12-26]`. Station reads all three forms, so
+changing this never loses a date. To rewrite the dates already in your notes
+in the form you've chosen (only the todo lines change):
+
+```bash
+station convert-done-dates --dry-run    # how many would change
+station convert-done-dates
+```
+
 ### The list of entries
 
 In the Journal, the pane on the left lists every day with an entry, by year
 and month, newest first, with how many entries each has. Each day shows its
 weekday, a dot in that day's mood colour and its word count; hover for the
 start of what you wrote, and click to open it. The year and month of the day
-you're on start open. The arrow at the top hides the list to give the writing
-more room, and Station remembers that.
+you're on start open. At the top, the double-chevron button collapses every
+year and month (going to a day in another month opens that month again), and
+the arrow hides the list to give the writing more room, which Station
+remembers.
 
 ### Search
 
@@ -207,7 +246,7 @@ plugin see them as usual:
 ```markdown
 # Todo
 - [ ] Renew car registration #home #high
-- [x] Call Mom ✅ 2026-12-26
+- [x] Call Mom (done 2026-12-26)
 ```
 
 The writing area leaves that section out, so it holds only your writing, and
@@ -267,7 +306,7 @@ station import-jrnl ~/journal.md
 Each day becomes one daily note, in your entries folder and named by your
 pattern, starting with your template's title line. Each entry becomes a
 section headed with its time and title, like `## 8:39 AM · Revenge`, in time
-order; a starred entry gets ⭐. A day that already has a note keeps it, with
+order; a starred entry gets a `#starred` tag, so you can search for them. A day that already has a note keeps it, with
 the jrnl entries added at the end under `## From jrnl`. Running the import
 again never duplicates anything. jrnl's `@tags` become Station's @mentions,
 so they're searchable straight away. Back up your vault before a large import.

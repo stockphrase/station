@@ -10,10 +10,12 @@ from .trackers import Tracker
 
 
 def _signed(x: float) -> str:
+    """A number with its sign, using a real minus: +2.0 or −1.3."""
     return f"{x:+.1f}".replace("-", "−")
 
 
 def _fmt(x: float) -> str:
+    """A number for display: 1,200 for big ones, 7 rather than 7.0, else one decimal place."""
     return f"{x:,.0f}" if abs(x) >= 1000 else f"{x:.10g}" if float(x).is_integer() else f"{x:.1f}"
 
 
@@ -88,6 +90,8 @@ def big_number(j: Journal, t: Tracker, start: dt.date, end: dt.date, today: dt.d
 
 
 def cells(j: Journal, t: Tracker, start: dt.date, end: dt.date, today: dt.date) -> list[dict[str, Any]]:
+    """One square per day between start and end for a tracker: its shade, its label, and whether
+    it's still to come."""
     return [{"date": c.date.isoformat(), "level": c.level, "tone": c.tone,
              "label": value_label(t, c.value), "future": c.date > today}
             for c in j.heatmap(t.id, start, end)]
@@ -95,6 +99,8 @@ def cells(j: Journal, t: Tracker, start: dt.date, end: dt.date, today: dt.date) 
 
 def tile(j: Journal, t: Tracker, start: dt.date, end: dt.date, today: dt.date) -> dict[str, Any]:
     # A single day's tile maps the week up to it, for context.
+    """Everything one dashboard tile needs: its big number, its name, and its squares (or line,
+    for numbers)."""
     map_start = start - dt.timedelta(days=6) if start == end else start
     out = {"id": t.id, "label": t.short, "name": t.name, "type": t.type, "color": t.color,
            "big": big_number(j, t, start, end, today),
@@ -105,6 +111,7 @@ def tile(j: Journal, t: Tracker, start: dt.date, end: dt.date, today: dt.date) -
 
 
 def _longest_run(days: set[dt.date]) -> int:
+    """The longest run of consecutive days in a set of days."""
     best = run = 0
     prev = None
     for d in sorted(days):
@@ -185,6 +192,7 @@ def tracker_detail(j: Journal, tid: str, start: dt.date, end: dt.date, today: dt
 
 
 def _session_text(t: Tracker, s: Any) -> str:
+    """One session of a session tracker as a line of text, like 'run · 30 min · 3 mi'."""
     if not isinstance(s, dict):
         return str(s)
     bits = []
@@ -197,6 +205,8 @@ def _session_text(t: Tracker, s: Any) -> str:
 
 def dashboard(j: Journal, today: dt.date | None = None, start: dt.date | None = None,
               end: dt.date | None = None) -> dict[str, Any]:
+    """Everything the dashboard shows for a range: the tiles, recent entries, this day in past
+    years and the newest todos."""
     today = today or dt.date.today()
     start = start or today.replace(day=1)
     end = end or today
@@ -236,12 +246,6 @@ def dashboard(j: Journal, today: dt.date | None = None, start: dt.date | None = 
     peek = [{"id": t["id"], "date": t["date"].isoformat(), "title": t["title"], "tags": t["tags"],
              "priority": t["priority"]}
             for t in open_todos[:_count(settings.get("dashboard_todos"), 5)]]
-    groups = []
-    for tag, items in j.todos_by_tag().items():
-        items = sorted(items, key=lambda t: (t["date"], -t["line"]), reverse=True)  # newest first
-        groups.append({"tag": tag, "todos": [
-            {"id": t["id"], "date": t["date"].isoformat(), "text": t["text"],
-             "title": _strip_tags(t["text"])} for t in items]})
 
     return {
         "today": today.isoformat(),
@@ -254,13 +258,14 @@ def dashboard(j: Journal, today: dt.date | None = None, start: dt.date | None = 
         "tiles": [tile(j, t, start, end, today) for t in trackers],
         "streak": j.streak(next((t.id for t in j.trackers.active() if t.type == "computed"), ""), today)
                   if any(t.type == "computed" for t in j.trackers.active()) else 0,
-        "todos": groups,
         "todo_peek": peek,
-        "open_todos": sum(len(g["todos"]) for g in groups),
+        "open_todos": len(open_todos),
     }
 
 
 def _count(v: Any, default: int) -> int:
+    """A setting that should be a whole number from 0 to 50, falling back to a default if it
+    isn't."""
     try:
         return max(0, min(50, int(v)))
     except (TypeError, ValueError):
@@ -290,6 +295,8 @@ def _buckets(start: dt.date, end: dt.date, week_start: int) -> tuple[str, list[t
 
 
 def todo_report(j: Journal, start: dt.date, end: dt.date, today: dt.date | None = None) -> dict[str, Any]:
+    """Everything the Todos page shows for a range: counts by tag, finished todos over time, and
+    the lists."""
     today = today or dt.date.today()
     names = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
     ws = str(j.settings.get("week_start") or "monday").lower()
@@ -335,9 +342,3 @@ def todo_report(j: Journal, start: dt.date, end: dt.date, today: dt.date | None 
         "priorities": {"names": j.priority_tags,
                        "open": {str(lv): sum(1 for t in todos if not t["done"] and t["priority"] == lv) for lv in (3, 2, 1)}},
     }
-
-
-def _strip_tags(text: str) -> str:
-    from .entries import TAG_RE
-    import re
-    return re.sub(r"\s{2,}", " ", TAG_RE.sub("", text)).strip()

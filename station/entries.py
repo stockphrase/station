@@ -34,14 +34,52 @@ FENCE = "---"
 PRIORITY_SYMBOLS = {"🔺": 3, "⏫": 3, "🔼": 2, "🔽": 1, "⏬": 1}
 PRIORITY_SYMBOL_RE = re.compile("\\s*[" + "".join(PRIORITY_SYMBOLS) + "]\\uFE0F?")
 
-# When a todo was done, as the Obsidian Tasks plugin writes it: "✅ 2026-12-26".
-DONE_RE = re.compile(r"\s*✅\s*(\d{4}-\d{2}-\d{2})\s*")
+# When a todo was done. Station reads three ways of writing it, and writes the
+# one chosen in settings.yaml (done_style):
+#     plain      "(done 2026-12-26)"         the default: plain text
+#     tasks      "✅ 2026-12-26"              what the Obsidian Tasks plugin uses
+#     dataview   "[completion:: 2026-12-26]"  what the Dataview plugin (and Tasks) can use
+DONE_RE = re.compile(r"\s*(?:\(done\s+(\d{4}-\d{2}-\d{2})\)|✅\s*(\d{4}-\d{2}-\d{2})"
+                     r"|\[completion::\s*(\d{4}-\d{2}-\d{2})\])\s*")
+DONE_STYLES = ("plain", "tasks", "dataview")
+
+
+def done_date(m: "re.Match") -> str:
+    """The date from a match of DONE_RE, whichever way it was written."""
+    return m.group(1) or m.group(2) or m.group(3)
+
+
+def done_marker(day: str, style: str = "plain") -> str:
+    """How a done date is written after a todo, in the chosen style."""
+    if style == "tasks":
+        return f"✅ {day}"
+    if style == "dataview":
+        return f"[completion:: {day}]"
+    return f"(done {day})"
+# A checklist line: optional indent, a bullet (- * or +), [ ] or [x], then the
+# todo's text. The (?P<name>…) parts give each piece a name to read it by.
 TODO_RE = re.compile(r"^(?P<indent>\s*)(?P<bullet>[-*+])\s+\[(?P<mark>[ xX])\]\s+(?P<text>.*?)\s*$")
+# A #tag: # then a letter, then letters, digits, _ or -. "(?<![\w&/])" means
+# "not straight after a letter, & or /", so "C#", "&#39;" and URLs don't count.
 TAG_RE = re.compile(r"(?<![\w&/])#([A-Za-z][\w-]*)")
+# A file named like 2026-12-25.md (the original naming, before patterns).
 FILENAME_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})\.md$")
 
 
+# PyYAML can read YAML with a fast part written in C (libyaml), which most
+# systems have. It reads exactly the same way as the plain-Python reader, just
+# several times faster, which matters when thousands of notes are read at once.
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def load_yaml(text: str):
+    """Read YAML text safely (no running of code), as fast as this system allows."""
+    return yaml.load(text, Loader=_YAML_LOADER)
+
+
 class EntryError(ValueError):
+    """A problem with an entry, such as a properties block that can't be read; its message says
+    what's wrong."""
     pass
 
 
@@ -56,6 +94,8 @@ class _Dumper(yaml.SafeDumper):
 
 
 def _represent_str(dumper: yaml.SafeDumper, data: str):
+    """Write text that has line breaks as an indented block (|), which is easier to read than
+    quoted text."""
     style = "|" if "\n" in data else None
     return dumper.represent_scalar("tag:yaml.org,2002:str", data, style=style)
 
@@ -65,12 +105,14 @@ _Dumper.add_representer(str, _represent_str)
 
 @dataclass
 class Todo:
+    """One todo found in a note: its day, its line in the note, its text, whether it's done, and
+    its tags."""
     date: dt.date
     line: int           # 0-based line number within the body
     text: str           # without the checkbox, tags kept
     done: bool
     tags: list[str] = field(default_factory=list)
-    done_on: dt.date | None = None   # from a "✅ 2026-12-26" marker, if it has one
+    done_on: dt.date | None = None   # from a done date like "(done 2026-12-26)", if it has one
 
     @property
     def title(self) -> str:
@@ -80,6 +122,8 @@ class Todo:
 
 @dataclass
 class Entry:
+    """One day's note: its date, its properties (the YAML block at the top) and the writing
+    below."""
     date: dt.date
     meta: dict[str, Any] = field(default_factory=dict)
     body: str = ""
@@ -92,6 +136,8 @@ class Entry:
 
     @classmethod
     def parse(cls, text: str, *, date: dt.date | None = None, path: Path | None = None) -> "Entry":
+        """Read a note's text: split off the properties block, read it, and keep the rest as the
+        writing."""
         meta: dict[str, Any] = {}
         body = text
         lines = text.split("\n")
@@ -101,7 +147,7 @@ class Entry:
                 raise EntryError(f"{path or 'entry'}: the YAML block is missing its closing ---")
             raw = "\n".join(lines[1:end])
             try:
-                loaded = yaml.safe_load(raw) if raw.strip() else {}
+                loaded = load_yaml(raw) if raw.strip() else {}
             except yaml.YAMLError as e:
                 raise EntryError(f"{path or 'entry'}: the YAML block can't be read ({e})") from None
             if loaded is None:
@@ -129,6 +175,7 @@ class Entry:
 
     @classmethod
     def read(cls, path: Path, date: dt.date | None = None) -> "Entry":
+        """Read a note from its file."""
         d = date or date_from_filename(path.name)
         return cls.parse(path.read_text(encoding="utf-8"), date=d, path=path)
 
@@ -176,6 +223,8 @@ class Entry:
         return f"{FENCE}\n{block}\n{FENCE}\n\n{body}\n" if body else f"{FENCE}\n{block}\n{FENCE}\n"
 
     def write(self, path: Path | None = None, order: list[str] | None = None) -> Path:
+        """Save the note to its file, safely: written to a temporary file first, then swapped
+        into place."""
         target = path or self.path
         if target is None:
             raise EntryError("no path to write the entry to")
@@ -189,9 +238,11 @@ class Entry:
     # ---- values -------------------------------------------------------------
 
     def get(self, key: str) -> Any:
+        """A property's value, or None if the note doesn't have it."""
         return self.meta.get(key)
 
     def set(self, key: str, value: Any) -> None:
+        """Set a property; setting it to None removes it."""
         if key == "date":
             raise EntryError("the date can't be changed this way")
         if value is None:
@@ -203,10 +254,12 @@ class Entry:
 
     @property
     def word_count(self) -> int:
+        """How many words the note's writing has (see count_words for what's left out)."""
         return count_words(self.body)
 
     @property
     def todos(self) -> list[Todo]:
+        """Every todo in the note."""
         return parse_todos(self.body, self.date)
 
     def excerpt(self, length: int = 140) -> str:
@@ -227,11 +280,11 @@ class Entry:
         return text
 
     def set_todo(self, line: int, done: bool, expect_text: str | None = None,
-                 on: dt.date | None = None) -> None:
+                 on: dt.date | None = None, style: str = "plain") -> None:
         """Tick or untick the todo on ``line`` of the body.
 
-        Ticking adds the day it was done, "✅ 2026-12-26" (the form the
-        Obsidian Tasks plugin uses); unticking takes it away.
+        Ticking adds the day it was done, like "(done 2026-12-26)", written in
+        the chosen style (see DONE_RE); unticking takes it away.
         """
         lines = self.body.split("\n")
         if not (0 <= line < len(lines)):
@@ -244,18 +297,16 @@ class Entry:
         mark = "x" if done else " "
         text = DONE_RE.sub(" ", m.group("text")).rstrip()
         if done:
-            text += f" ✅ {(on or dt.date.today()).isoformat()}"
+            text += " " + done_marker((on or dt.date.today()).isoformat(), style)
         lines[line] = f"{m.group('indent')}{m.group('bullet')} [{mark}] {text}"
         self.body = "\n".join(lines)
 
 
 # ---- helpers -----------------------------------------------------------------
 
-def entry_path(entries_dir: Path, d: dt.date) -> Path:
-    return entries_dir / f"{d.year:04d}" / f"{d.isoformat()}.md"
-
 
 def date_from_filename(name: str) -> dt.date | None:
+    """The date in a file name like 2026-12-25.md, or None if the name isn't a date."""
     m = FILENAME_RE.match(name)
     if not m:
         return None
@@ -276,6 +327,7 @@ HEADING_RE = re.compile(r"^(#{1,6})\s")
 
 @dataclass
 class TodoSection:
+    """A note split in two: its writing, and the todos under its Todo heading."""
     writing: str                  # the note without its Todo section
     heading: str | None           # e.g. "# Todo", or None if the note has none
     items: list[dict]             # {"text", "done", "done_on"} for each todo in it
@@ -283,6 +335,8 @@ class TodoSection:
 
 
 def split_todo_section(body: str) -> TodoSection:
+    """Separate a note's Todo section (the checklist under '# Todo') from the rest of its
+    writing."""
     lines = body.split("\n")
     start = next((i for i, l in enumerate(lines) if TODO_HEADING_RE.match(l.strip())), None)
     if start is None:
@@ -300,7 +354,7 @@ def split_todo_section(body: str) -> TodoSection:
             when = DONE_RE.search(text)
             done = m.group("mark") in "xX"
             items.append({"text": DONE_RE.sub(" ", text).strip(), "done": done,
-                          "done_on": when.group(1) if (done and when) else None})
+                          "done_on": done_date(when) if (done and when) else None})
         elif line.strip():
             other.append(line)
     writing = "\n".join(lines[:start] + lines[end:]).strip("\n")
@@ -308,7 +362,7 @@ def split_todo_section(body: str) -> TodoSection:
 
 
 def join_todo_section(writing: str, heading: str | None, items: list[dict], other: list[str],
-                      today: dt.date | None = None) -> str:
+                      today: dt.date | None = None, style: str = "plain") -> str:
     """The note's text again, with its Todo section at the end (none if it's empty)."""
     out = writing.rstrip("\n")
     if not items and not other:
@@ -320,7 +374,8 @@ def join_todo_section(writing: str, heading: str | None, items: list[dict], othe
         if not text:
             continue
         if it.get("done"):
-            lines.append(f"- [x] {text} ✅ {it.get('done_on') or (today or dt.date.today()).isoformat()}")
+            day = it.get("done_on") or (today or dt.date.today()).isoformat()
+            lines.append(f"- [x] {text} {done_marker(day, style)}")
         else:
             lines.append(f"- [ ] {text}")
     if not lines and not other:
@@ -342,6 +397,7 @@ def todo_priority(text: str, tags: list[str], priority_tags: list[str]) -> int:
 
 
 def parse_todos(body: str, d: dt.date) -> list[Todo]:
+    """Find every checklist line (- [ ] or - [x]) in a note's writing, skipping code blocks."""
     todos = []
     in_code = False
     for i, line in enumerate(body.split("\n")):
@@ -359,13 +415,14 @@ def parse_todos(body: str, d: dt.date) -> list[Todo]:
             done_on = None
             if done and when:
                 try:
-                    done_on = dt.date.fromisoformat(when.group(1))
+                    done_on = dt.date.fromisoformat(done_date(when))
                 except ValueError:
                     pass
             todos.append(Todo(d, i, text, done, tags, done_on))
     return todos
 
 
+# A word: starts and ends with a letter or digit, and may have ' or - inside (don't, well-being).
 _WORD_RE = re.compile(r"[^\W_](?:[\w’'-]*[^\W_])?", re.UNICODE)
 
 
@@ -388,5 +445,5 @@ def count_words(body: str) -> int:
     text = re.sub(r"(?m)^\s*[-*+]\s+\[[ xX]\]\s+", " ", text)       # checkboxes
     text = re.sub(r"(?m)^\s*(#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|>\s*)", " ", text)  # headings, bullets, quotes
     text = TAG_RE.sub(" ", text)                                    # #tags
-    text = DONE_RE.sub(" ", text)                                   # ✅ 2026-12-26
+    text = DONE_RE.sub(" ", text)                                   # done dates
     return len(_WORD_RE.findall(text))

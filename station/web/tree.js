@@ -6,19 +6,22 @@ const tree = { data: null, open: new Set(), shownFor: null, hidden: false };
 
 try { tree.hidden = localStorage.getItem("station-tree-hidden") === "1"; } catch { /* no storage */ }
 
+// Load the list of entries from the server, open the right year and month, and draw it.
 async function showTree(date) {
   try {
     tree.data = (await api("GET", "calendar")).data;
   } catch { return; }
-  if (tree.shownFor !== date) {
-    // Open the year and month of the day being shown.
+  if (tree.shownFor !== date.slice(0, 7)) {
+    // Moving to another month opens that month (and its year), so the day
+    // shown can be found; within a month, the list stays as you left it.
     tree.open.add(date.slice(0, 4));
     tree.open.add(date.slice(0, 7));
-    tree.shownFor = date;
+    tree.shownFor = date.slice(0, 7);
   }
   renderTree(date);
 }
 
+// Draw the list of entries: years, then months, then days, folded open or closed.
 function renderTree(current) {
   const root = document.getElementById("tree");
   document.getElementById("day").classList.toggle("tree-hidden", tree.hidden);
@@ -57,7 +60,14 @@ function renderTree(current) {
         })));
       }))))
     : [h("p", { class: "muted small tree-empty" }, "Your entries will be listed here by date.")];
-  root.replaceChildren(h("div", { class: "tree-head" }, h("span", { class: "card-title" }, "Entries"), toggle), ...list);
+  const collapse = h("button", { class: "ghost-btn", html: ICONS.collapse, "aria-label": "Collapse all years and months",
+    title: "Collapse all",
+    onclick: () => {
+      tree.open.clear();
+      for (const det of root.querySelectorAll("details[open]")) det.open = false;
+    } });
+  root.replaceChildren(h("div", { class: "tree-head" }, h("span", { class: "card-title" }, "Entries"),
+    h("span", { class: "tree-tools" }, collapse, toggle)), ...list);
   const cur = root.querySelector(".tree-day.current");
   if (cur) cur.scrollIntoView({ block: "nearest" });
 }

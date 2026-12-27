@@ -5,21 +5,25 @@
    the left and open todos below. Uses h(), api() and friends from app.js. */
 
 const dash = {
-  data: null, detail: null, showAll: new Set(),
+  data: null, detail: null,
   kind: "month", anchor: null,           // the range: its kind, and a day inside it
   custom: null,                          // {start, end} for a custom range
 };
 
 const DAY_MS = 86400000;
+// The date some number of days from another (both as "2026-12-25").
 const addDays = (iso, n) => shift(iso, n);
+// How many days from one date to another.
 const daysBetween = (a, b) => Math.round((parseDate(b) - parseDate(a)) / DAY_MS);
 
+// Which day weeks start on (0 Sunday, 1 Monday …), from the settings.
 function weekStartIndex() {
   const names = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
   const i = names.indexOf(String(state.settings.week_start || "monday").toLowerCase());
   return i < 0 ? 1 : i;
 }
 
+// The first and last day of the range chosen at the top (a day, week, month, year or custom).
 function rangeDates() {
   const a = dash.anchor || state.today;
   const d = parseDate(a);
@@ -36,6 +40,7 @@ function rangeDates() {
   return [dash.custom.start, dash.custom.end];
 }
 
+// The chosen range in words, like "December 2026" or "Dec 21 – 27".
 function rangeLabel() {
   const [s, e] = rangeDates();
   const ds = parseDate(s), de = parseDate(e);
@@ -48,6 +53,7 @@ function rangeLabel() {
   return `${short(ds)} – ${short(de)}`;
 }
 
+// Move the range one step earlier (-1) or later (+1), such as to the previous month.
 function stepRange(dir) {
   const a = dash.anchor || state.today, d = parseDate(a);
   if (dash.kind === "day") dash.anchor = addDays(a, dir);
@@ -61,15 +67,18 @@ function stepRange(dir) {
   rangeChanged();
 }
 
+// Show the chosen range again on whichever page is using it (the dashboard or Todos).
 function rangeChanged() {
   if (state.view === "todos") showTodoPage(); else showDashboard();
 }
 
+// The range as it's sent to the server: start=…&end=….
 function rangeQuery() {
   const [s, e] = rangeDates();
   return `start=${s}&end=${e}`;
 }
 
+// Load the dashboard (or one tracker's full view) from the server and draw it.
 async function showDashboard() {
   const root = document.getElementById("dash");
   const m = location.hash.match(/^#\/tracker\/([a-z][a-z0-9_]*)$/);
@@ -84,10 +93,12 @@ async function showDashboard() {
   }
 }
 
+// A date in words, like "Sat, Dec 26" (or in any other style passed in).
 function dayLabel(iso, opts = { weekday: "short", month: "short", day: "numeric" }) {
   return parseDate(iso).toLocaleDateString(undefined, opts);
 }
 
+// Draw the dashboard: the header, the range bar, the todos and recent entries, and the tiles.
 function renderDashboard() {
   const d = dash.data;
   const root = document.getElementById("dash");
@@ -212,6 +223,7 @@ function heatmap(tile, { links = false, big = false, mark = null } = {}) {
   return wrap;
 }
 
+// A line chart of a number tracker, like weight, for its tile or its full view.
 function lineChart(tile, { big = false } = {}) {
   const pts = tile.series || [];
   if (!pts.length) return h("div", { class: "map-empty muted small" }, "Nothing logged");
@@ -396,6 +408,7 @@ function renderTodoPeek(d) {
       : null);
 }
 
+// Tick a todo from the dashboard's list, then show the list again without it.
 async function tickTodo(t, box) {
   if (!box.checked) return;
   box.disabled = true;

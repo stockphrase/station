@@ -32,11 +32,37 @@ class TodoTests(unittest.TestCase):
         self.assertEqual((t.done_on, t.title, t.tags), (dt.date(2026, 12, 16), "Rake leaves", ["garden"]))
         self.assertEqual(count_words("- [x] Rake leaves ✅ 2026-12-16"), 2)
 
+    def test_three_ways_of_writing_done_dates(self):
+        for text in ["- [x] Rake leaves (done 2026-12-16)", "- [x] Rake leaves ✅ 2026-12-16",
+                     "- [x] Rake leaves [completion:: 2026-12-16]"]:
+            t = parse_todos(text, D)[0]
+            self.assertEqual((t.done_on, t.title), (dt.date(2026, 12, 16), "Rake leaves"), text)
+        self.j.set_setting("done_style", "dataview")
+        tid = next(t["id"] for t in self.j.todos() if t["title"] == "Plant garlic")
+        self.j.set_todo(tid, True)
+        self.assertIn(f"- [x] Plant garlic #garden [completion:: {dt.date.today().isoformat()}]", self.j.entry(D).body)
+
+    def test_convert_done_dates(self):
+        p = self.j.path_for(D)
+        before = p.read_text()
+        self.assertIn("✅ 2026-12-16", before)
+        dry = self.j.convert_done_dates(dry_run=True)
+        self.assertEqual((dry["todos"], dry["notes"]), (2, 2))
+        self.assertEqual(p.read_text(), before)                         # a preview changes nothing
+        r = self.j.convert_done_dates()
+        self.assertEqual(r["todos"], 2)
+        after = p.read_text()
+        self.assertIn("- [x] Rake leaves #garden (done 2026-12-16)", after)
+        self.assertEqual(after.replace("(done 2026-12-16)", "✅ 2026-12-16"), before)   # nothing else touched
+        self.assertEqual(self.j.convert_done_dates()["todos"], 0)       # already done
+        done = [t for t in self.j.todos(done=None) if t["title"] == "Rake leaves"][0]
+        self.assertEqual(done["done_on"], dt.date(2026, 12, 16))
+
     def test_ticking_adds_and_removes_the_date(self):
         tid = next(t["id"] for t in self.j.todos() if t["title"] == "Plant garlic")
         self.j.set_todo(tid, True)
         body = self.j.entry(D).body
-        self.assertIn(f"- [x] Plant garlic #garden ✅ {dt.date.today().isoformat()}", body)
+        self.assertIn(f"- [x] Plant garlic #garden (done {dt.date.today().isoformat()})", body)
         self.j.set_todo(tid, False)
         self.assertIn("- [ ] Plant garlic #garden\n", self.j.entry(D).body + "\n")
 
@@ -64,7 +90,7 @@ class TodoTests(unittest.TestCase):
         self.assertIn("- [ ] Pay the plumber #home\n", self.j.entry(d2).body)
         rake = next(t for t in self.j.todos(done=None) if t["title"] == "Rake leaves")
         self.j.set_todo_priority(rake["id"], 1)
-        self.assertIn("- [x] Rake leaves #garden #low ✅ 2026-12-16", self.j.entry(D).body)
+        self.assertIn("- [x] Rake leaves #garden #low (done 2026-12-16)", self.j.entry(D).body)
 
     def test_report(self):
         r = todo_report(self.j, dt.date(2026, 12, 1), dt.date(2026, 12, 31), dt.date(2026, 12, 31))

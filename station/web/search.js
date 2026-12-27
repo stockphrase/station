@@ -5,11 +5,13 @@
 
 const srch = { q: "", data: null, show: "all" };
 
+// Search for something: go to the Search page with it filled in.
 function goSearch(q) {
   q = (q || "").trim();
   location.hash = "#/search" + (q ? "?q=" + encodeURIComponent(q) : "");
 }
 
+// Ask the server for the results of a search and show them.
 async function showSearch(q) {
   srch.q = q;
   const root = document.getElementById("search-page");
@@ -38,6 +40,8 @@ function marked(text, marks) {
   return out;
 }
 
+// Draw the Search page: the box, the tabs, and the entries and todos found (or every tag and
+// mention).
 function renderSearch() {
   const d = srch.data;
   const root = document.getElementById("search-page");

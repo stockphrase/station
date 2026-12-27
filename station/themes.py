@@ -15,6 +15,8 @@ from typing import Any
 
 import yaml
 
+from .entries import load_yaml
+
 COLOR_KEYS = ("background", "card", "border", "text", "muted", "accent", "on-accent", "empty")
 LIST_KEYS = {"shades": 4, "tracker-colors": None}
 TONE_KEYS = ("good", "warn", "bad", "neutral")
@@ -32,6 +34,7 @@ DEFAULT_HEADING_SCALE = [1.6, 1.35, 1.2, 1.1, 1.0, 1.0]
 
 
 def syntax_defaults(c: dict[str, Any]) -> dict[str, str]:
+    """Highlight colours for a theme that doesn't set its own, made from its main colours."""
     return {
         "heading": c["accent"], "heading-mark": c["muted"], "emphasis": c["text"],
         "strong": c["text"], "code": c["tones"]["warn"], "code-block": c["muted"],
@@ -116,6 +119,8 @@ TEMPLATE_HEADER = """\
 
 @dataclass
 class Theme:
+    """One colour theme, ready to use: its name, light or dark, its colours and any problems
+    found."""
     slug: str
     name: str
     mode: str
@@ -140,6 +145,8 @@ class Theme:
 
 
 def write_builtin_themes(themes_dir: Path, overwrite: bool = False) -> None:
+    """Copy the built-in themes into the themes folder as files you can edit (never overwriting
+    yours)."""
     themes_dir.mkdir(parents=True, exist_ok=True)
     for slug, data in BUILTIN.items():
         path = themes_dir / f"{slug}.yaml"
@@ -157,7 +164,7 @@ def load_themes(themes_dir: Path) -> dict[str, Theme]:
         for path in sorted(themes_dir.glob("*.y*ml")):
             slug = path.stem.lower()
             try:
-                data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+                data = load_yaml(path.read_text(encoding="utf-8")) or {}
                 if not isinstance(data, dict):
                     raise ValueError("expected key: value lines")
                 raw[slug] = data
@@ -174,6 +181,8 @@ def load_themes(themes_dir: Path) -> dict[str, Theme]:
 
 
 def _resolve(slug: str, raw: dict[str, dict[str, Any]], seen: set[str]) -> Theme:
+    """Work out a theme's colours: start from its base ('extends' or a built-in), then apply its
+    own."""
     data = raw[slug]
     warnings: list[str] = []
     parent_slug = str(data.get("extends") or "").lower() or None
@@ -264,6 +273,7 @@ def _resolve(slug: str, raw: dict[str, dict[str, Any]], seen: set[str]) -> Theme
 
 
 def _copy_colors(src: dict[str, Any]) -> dict[str, Any]:
+    """A copy of a theme's colours that can be changed without changing the original."""
     out = {k: src[k] for k in COLOR_KEYS}
     out["shades"] = list(src["shades"])
     out["tracker-colors"] = list(src["tracker-colors"])
@@ -274,6 +284,7 @@ def _copy_colors(src: dict[str, Any]) -> dict[str, Any]:
 
 
 def _hex(v: Any) -> str | None:
+    """A colour as #RRGGBB in capitals, or None if it isn't a colour code."""
     s = str(v).strip()
     if not HEX_RE.match(s):
         return None
@@ -283,8 +294,10 @@ def _hex(v: Any) -> str | None:
 
 
 def _luminance(hex_color: str) -> float:
+    """How bright a colour looks, from 0 (black) to 1 (white), as used for contrast."""
     h = hex_color.lstrip("#")
     def ch(c: str) -> float:
+        """One colour channel's brightness, adjusted the way the eye sees it."""
         x = int(c, 16) / 255
         return x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4
     r, g, b = ch(h[0:2]), ch(h[2:4]), ch(h[4:6])
@@ -292,6 +305,7 @@ def _luminance(hex_color: str) -> float:
 
 
 def contrast(a: str, b: str) -> float:
+    """How easy two colours are to tell apart, from 1 (the same) to 21 (black on white)."""
     la, lb = _luminance(a), _luminance(b)
     hi, lo = max(la, lb), min(la, lb)
     return (hi + 0.05) / (lo + 0.05)

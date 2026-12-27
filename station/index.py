@@ -48,6 +48,8 @@ CREATE INDEX IF NOT EXISTS todos_open ON todos (done, date);
 
 @dataclass
 class SyncResult:
+    """What happened when the index was brought up to date: files read, files gone, and problems
+    found."""
     read: int = 0
     removed: int = 0
     errors: list[tuple[str, str]] = field(default_factory=list)  # (file, message)
@@ -55,7 +57,9 @@ class SyncResult:
 
 
 class Index:
+    """A fast-to-search copy of what's in the notes, kept in a small database in ~/.cache."""
     def __init__(self, db_path: Path, layout: Layout, trackers: TrackerSet, trackers_file: Path):
+        """Open (or create) the index database and make sure its tables exist."""
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self.db_path = db_path
         self.layout = layout
@@ -74,30 +78,36 @@ class Index:
         # How words are counted; the journal leaves out its template's text.
         self.count_words = lambda entry: entry.word_count
 
-    def _has_info(self) -> bool:
-        return bool(self.db.execute("SELECT name FROM sqlite_master WHERE name='info'").fetchone())
-
     def close(self) -> None:
+        """Close the database."""
         self.db.close()
 
     # ---- syncing ---------------------------------------------------------
 
     def _info(self, key: str) -> str | None:
+        """Read one of the index's own notes to itself, such as which trackers it was built
+        with."""
         row = self.db.execute("SELECT value FROM info WHERE key=?", (key,)).fetchone()
         return row["value"] if row else None
 
     def _set_info(self, key: str, value: str) -> None:
+        """Save one of the index's own notes to itself."""
         self.db.execute("INSERT OR REPLACE INTO info (key, value) VALUES (?, ?)", (key, value))
 
     def _trackers_hash(self) -> str:
+        """A fingerprint of trackers.yaml and the entry layout; when it changes, the index is
+        rebuilt."""
         data = self.trackers_file.read_bytes() if self.trackers_file.exists() else b"defaults"
         extra = f"v{SCHEMA_VERSION}|{self.layout.signature}".encode()
         return hashlib.sha256(data + extra).hexdigest()
 
     def iter_files(self) -> Iterator[tuple[dt.date, Path]]:
+        """Every note file in the entries folder, with its date."""
         yield from self.layout.files()
 
     def sync(self, full: bool = False) -> SyncResult:
+        """Bring the index up to date: read new and changed notes, forget deleted ones (or
+        rebuild everything)."""
         result = SyncResult()
         h = self._trackers_hash()
         if full or self._info("trackers_hash") != h:
@@ -129,10 +139,12 @@ class Index:
         return result
 
     def _remove(self, key: str) -> None:
+        """Forget everything the index knows about one day."""
         for table in ("entries", "vals", "sessions", "todos"):
             self.db.execute(f"DELETE FROM {table} WHERE date=?", (key,))
 
     def _index_file(self, d: dt.date, path: Path, mtime: float, size: int, result: SyncResult) -> None:
+        """Read one note file into the index, noting a problem if the file can't be read."""
         key = d.isoformat()
         self._remove(key)
         try:
@@ -177,6 +189,7 @@ class Index:
     # ---- queries ---------------------------------------------------------
 
     def dates(self, start: dt.date | None = None, end: dt.date | None = None) -> list[dt.date]:
+        """Every day that has a readable note, optionally between two dates."""
         q, args = _range("SELECT date FROM entries WHERE error IS NULL", start, end)
         return [dt.date.fromisoformat(r["date"]) for r in self.db.execute(q + " ORDER BY date", args)]
 
@@ -193,6 +206,7 @@ class Index:
 
     def numbers(self, tracker_id: str, start: dt.date | None = None,
                 end: dt.date | None = None) -> dict[dt.date, float]:
+        """A tracker's values as numbers (the ones charts and averages use), by date."""
         t = self.trackers.get(tracker_id)
         if t and t.type == "computed":
             return {d: float(v) for d, v in self.values(tracker_id, start, end).items()}
@@ -202,11 +216,13 @@ class Index:
 
     def sessions(self, tracker_id: str, start: dt.date | None = None,
                  end: dt.date | None = None) -> list[tuple[dt.date, dict]]:
+        """Every logged session of a session tracker, in date order."""
         q, args = _range("SELECT date, data FROM sessions WHERE tracker=?", start, end)
         return [(dt.date.fromisoformat(r["date"]), json.loads(r["data"]))
                 for r in self.db.execute(q + " ORDER BY date, idx", (tracker_id, *args))]
 
     def todos(self, *, done: bool | None = False, tag: str | None = None) -> list[sqlite3.Row]:
+        """Todos from every note, optionally only open (or only done) ones, or only one tag's."""
         q, args = "SELECT * FROM todos WHERE 1=1", []
         if done is not None:
             q += " AND done=?"
@@ -224,6 +240,7 @@ class Index:
             (until.isoformat(), limit)))
 
     def errors(self) -> list[sqlite3.Row]:
+        """Notes that couldn't be read, with the reason."""
         return list(self.db.execute("SELECT date, path, error FROM entries WHERE error IS NOT NULL"))
 
     def counts(self) -> dict[str, int]:
@@ -243,6 +260,7 @@ class Index:
 
 
 def _range(q: str, start: dt.date | None, end: dt.date | None) -> tuple[str, list[str]]:
+    """Add 'from this date' and 'to this date' conditions to a database query."""
     args = []
     if start:
         q += " AND date >= ?"

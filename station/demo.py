@@ -39,6 +39,8 @@ TODOS = [("Renew car registration", "home"), ("Send draft to Mark", "work"),
 
 
 def make_demo(root: Path, days: int = 200, seed: int = 7) -> Journal:
+    """Fill a new folder with months of made-up but realistic entries (refuses a folder that has
+    entries)."""
     root = Path(root).expanduser()
     if (root / "entries").exists() and any((root / "entries").rglob("*.md")):
         raise SystemExit(f"{root} already has entries; demo data only goes into an empty folder")
@@ -89,7 +91,7 @@ def make_demo(root: Path, days: int = 200, seed: int = 7) -> Journal:
                 when = ""
                 if done:
                     finished = d + dt.timedelta(days=rng.choice([0, 0, 1, 2, 3, 6]))
-                    when = f" ✅ {min(finished, today).isoformat()}"
+                    when = f" (done {min(finished, today).isoformat()})"
                 body += f"\n- [{'x' if done else ' '}] {text} #{tag}{when}"
         j.save(Entry(date=d, meta=meta, body=body))
     j.sync()

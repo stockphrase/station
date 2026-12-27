@@ -17,6 +17,8 @@ from .server import make_server
 
 
 def run(journal_root: Path, *, browser: bool = False, port: int = 0) -> None:
+    """Start Station: open the journal, start the local server, and show the window (or the
+    browser)."""
     journal = Journal(journal_root)
     server = make_server(journal, port)
     thread = threading.Thread(target=server.serve_forever, name="station-server", daemon=True)
@@ -49,6 +51,8 @@ def _window(server, journal: Journal) -> bool:
     class Api:
         """What the page may ask the window for: only a file picker."""
         def pick_file(self):
+            """Show the system's 'open file' dialog and return the chosen file as a link (used
+            by Ctrl+Shift+L)."""
             try:
                 kind = webview.FileDialog.OPEN  # pywebview 5.1 and later
             except AttributeError:

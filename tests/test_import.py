@@ -27,6 +27,7 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(entries[1].heading, "## 9:12 PM · Evening walk")
         self.assertEqual(entries[2].heading, "## 1:45 PM · Lunch")
         self.assertTrue(entries[3].starred)
+        self.assertEqual(entries[3].heading, "## 6:30 AM · Run #starred")
         self.assertEqual(entries[3].when.second, 15)
         self.assertEqual(entries[4].heading, "## Date only")
         self.assertEqual(problems, [])

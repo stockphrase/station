@@ -6,10 +6,12 @@
 
 const menu = { el: null };
 
+// Close the right-click menu, if one is open.
 function closeMenu() {
   if (menu.el) { menu.el.remove(); menu.el = null; }
   document.removeEventListener("mousedown", menuAway, true);
 }
+// Close the menu when the mouse is pressed anywhere outside it.
 function menuAway(e) { if (menu.el && !menu.el.contains(e.target)) closeMenu(); }
 
 // items: {label, action, disabled, cls}, "-" for a line between groups, or a
@@ -79,6 +81,8 @@ async function copyText(text) {
   return done;
 }
 
+// The clipboard's text: from the window if it allows that, else from the desktop, else ask for
+// Ctrl+V.
 async function readClipboard() {
   try { return await navigator.clipboard.readText(); } catch { /* the window may refuse */ }
   try {

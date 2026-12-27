@@ -31,6 +31,7 @@ TOKENS = ["YYYY", "MMMM", "dddd", "MMM", "ddd", "YY", "MM", "DD", "M", "D"]
 
 
 class LayoutError(ValueError):
+    """A file-name pattern that can't work, such as one without a day in it."""
     pass
 
 
@@ -55,6 +56,8 @@ def _tokenize(fmt: str) -> list[tuple[str, str]]:
     return parts
 
 
+# For reading dates back out of file names: what each token looks like in a
+# name, with the part it stands for captured (Y year, m month, d day …).
 _RE = {
     "YYYY": r"(?P<Y>\d{4})", "YY": r"(?P<y>\d{2})",
     "MMMM": "(?P<B>" + "|".join(MONTHS) + ")", "MMM": "(?P<b>" + "|".join(MONTHS_SHORT) + ")",
@@ -86,6 +89,7 @@ def render_template(text: str, d: dt.date, title: str, now: dt.datetime | None =
     now = now or dt.datetime.now()
 
     def fill(m: re.Match) -> str:
+        """Replace one {{…}} placeholder with its value."""
         kind, fmt = m.group(1), m.group(2)
         if kind == "title":
             return title
@@ -99,6 +103,7 @@ def render_template(text: str, d: dt.date, title: str, now: dt.datetime | None =
 
 
 def _token_value(v: str, d: dt.date) -> str:
+    """The text one date token stands for on a day: YYYY → 2026, MMM → Dec, dddd → Saturday …"""
     return {
         "YYYY": f"{d.year:04d}", "YY": f"{d.year % 100:02d}",
         "MMMM": MONTHS[d.month - 1], "MMM": MONTHS_SHORT[d.month - 1],
@@ -109,7 +114,10 @@ def _token_value(v: str, d: dt.date) -> str:
 
 
 class Layout:
+    """Where a journal's notes live, and how their files are named, using Obsidian's date
+    tokens."""
     def __init__(self, folder: Path, fmt: str = DEFAULT_FORMAT):
+        """Check the pattern makes sense and prepare to read dates back out of file names."""
         self.folder = Path(folder)
         self.format = fmt.strip().strip("/")
         if not self.format:
@@ -138,9 +146,11 @@ class Layout:
         self._re = re.compile("^" + "".join(rx) + r"\.md$")
 
     def name(self, d: dt.date) -> str:
+        """A day's file name, from the folder down: 2026/12/20261226.md."""
         return "".join(v if k == "text" else _token_value(v, d) for k, v in self.parts) + ".md"
 
     def path_for(self, d: dt.date) -> Path:
+        """The full path of a day's note."""
         return self.folder / self.name(d)
 
     def date_of(self, path: Path) -> dt.date | None:
@@ -193,4 +203,5 @@ class Layout:
 
     @property
     def signature(self) -> str:
+        """The folder and pattern together; when this changes, the index is rebuilt."""
         return f"{self.folder.resolve()}|{self.format}"

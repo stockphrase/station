@@ -1,4 +1,9 @@
 <!doctype html>
+<!-- Station's one page. Everything you see is in here: the top bar, then a
+     <main> for each part (dashboard, trackers, todos, search, journal), of
+     which one is shown at a time, then the Settings dialog. The scripts at the
+     bottom fill the parts in. {{TOKEN}} is replaced by the server with the
+     secret this page uses to talk to it. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -82,6 +87,13 @@
         <label class="count-in"><input type="number" id="set-drecent" min="0" max="50" step="1"> recent entries</label>
       </div>
     </div>
+    <label class="field">Done dates on ticked todos
+      <select id="set-done">
+        <option value="plain">(done 2026-12-26)</option>
+        <option value="tasks">Obsidian Tasks: ✅ 2026-12-26</option>
+        <option value="dataview">Dataview: [completion:: 2026-12-26]</option>
+      </select>
+    </label>
     <label class="field">Spellcheck
       <select id="set-spell"></select>
     </label>
@@ -94,6 +106,8 @@
 
 <div class="tip" id="tip" role="tooltip" hidden></div>
 
+<!-- The order matters a little: CodeMirror (the editor) and the shared menu
+     first, app.js (which starts everything) last. -->
 <script src="/static/vendor/codemirror.min.js"></script>
 <script src="/static/menu.js"></script>
 <script src="/static/editor.js"></script>

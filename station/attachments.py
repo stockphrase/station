@@ -24,6 +24,10 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .journal import Journal
 
+# Where files linked by name alone were found, so the vault is searched once
+# per name rather than every time a thumbnail is shown: {(vault, name): path}.
+_found_by_name: dict[tuple[str, str], Path] = {}
+
 IMAGE_TYPES = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".svg", ".bmp"}
 WIKI_RE = re.compile(r"^!?\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]$")
 
@@ -38,7 +42,10 @@ def find_vault(start: Path) -> Path | None:
 
 
 class Attachments:
+    """Works out where a journal's attached files go, and how notes refer to them."""
     def __init__(self, journal: "Journal"):
+        """Find the vault (if the entries are in one) and the attachments folder for this
+        journal."""
         self.j = journal
         self.vault = find_vault(journal.entries_dir) if journal.entries_dir.exists() else None
         base = self.vault or journal.root
@@ -50,6 +57,8 @@ class Attachments:
     # ---- adding --------------------------------------------------------------
 
     def _target(self, d: dt.date, filename: str) -> Path:
+        """Choose where a new copy goes: attachments/YEAR/MONTH/name, adding ' 2', ' 3' … if the
+        name is taken."""
         name = Path(filename).name
         name = re.sub(r"[\x00-\x1f/\\\\:*?\"<>|]", "_", name).strip(" .") or "file"
         folder = self.folder / f"{d.year:04d}" / f"{d.month:02d}"
@@ -85,6 +94,8 @@ class Attachments:
     # ---- references ----------------------------------------------------------
 
     def ref(self, path: Path) -> str:
+        """How a note refers to a file: an Obsidian [[link]] inside a vault, or a path from the
+        journal folder."""
         try:
             rel = path.resolve().relative_to(self.base.resolve()).as_posix()
         except ValueError:
@@ -101,8 +112,13 @@ class Attachments:
         if not p.is_absolute():
             p = (self.vault or self.j.root) / p
             if not p.exists() and self.vault and m:
-                # Obsidian also finds a link by its file name alone.
-                found = next(self.vault.rglob(Path(ref).name), None)
+                # Obsidian also finds a link by its file name alone, anywhere in the vault.
+                key = (str(self.vault), Path(ref).name)
+                found = _found_by_name.get(key)
+                if found is None or not found.exists():
+                    found = next(self.vault.rglob(glob_escape(Path(ref).name)), None)
+                    if found is not None:
+                        _found_by_name[key] = found
                 p = found or p
         p = p.resolve()
         if not any(_inside(p, root) for root in self.roots()):
@@ -110,9 +126,13 @@ class Attachments:
         return p
 
     def roots(self) -> list[Path]:
+        """The folders Station may serve files from: the attachments folder, the journal and the
+        vault."""
         return [r.resolve() for r in {self.folder, self.j.root, self.vault or self.j.root} if r]
 
     def info(self, ref: str) -> dict:
+        """Describe an attachment for the page: its name, whether it's a picture, whether it
+        exists, and its file:// address."""
         p = self.resolve(ref)
         m = WIKI_RE.match(str(ref).strip())
         name = Path(m.group(1) if m else str(ref)).name
@@ -133,7 +153,13 @@ class Attachments:
         return f"[{label}]({info.get('uri') or ref})"
 
 
+def glob_escape(name: str) -> str:
+    """A file name made safe to search for: [ ] * ? in it are taken literally."""
+    return re.sub(r"([\[\]*?])", r"[\1]", name)
+
+
 def _inside(p: Path, root: Path) -> bool:
+    """True if path p is somewhere inside the folder root."""
     try:
         p.relative_to(root)
         return True

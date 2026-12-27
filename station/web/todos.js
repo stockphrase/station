@@ -5,6 +5,7 @@
 
 const tdp = { data: null, showAll: new Set() };
 
+// Load the Todos page for the chosen range from the server and draw it.
 async function showTodoPage() {
   const root = document.getElementById("todo-page");
   if (!tdp.data) root.replaceChildren(h("p", { class: "dash-loading muted" }, "Loading…"));
@@ -17,14 +18,17 @@ async function showTodoPage() {
   }
 }
 
+// A tag as it's shown: "#home", or "No tag".
 const tagName = (t) => (t === "untagged" ? "No tag" : "#" + t);
 
+// A colour for each tag, from the theme, for the cards and chart.
 function tagColors(tags) {
   const out = {};
   tags.forEach((g, i) => { out[g.tag] = g.tag === "untagged" ? "var(--muted)" : `var(--tracker-${(i % 5) + 1})`; });
   return out;
 }
 
+// Draw the Todos page: a card per tag, the chart, and the lists of open and finished todos.
 function renderTodoPage() {
   const d = tdp.data;
   const colors = tagColors(d.tags);
@@ -57,6 +61,7 @@ function renderTodoPage() {
           : h("p", { class: "muted small" }, "Nothing finished in this range.")))));
 }
 
+// One tag's open todos (the first twelve, with a button to show the rest).
 function todoGroup(g, colors) {
   const LIMIT = 12, all = tdp.showAll.has(g.tag);
   const shown = all ? g.todos : g.todos.slice(0, LIMIT);
@@ -69,6 +74,7 @@ function todoGroup(g, colors) {
     } }, all ? "Show fewer" : `Show all ${g.todos.length}`) : null);
 }
 
+// One todo in the Todos page's lists.
 function todoRow(x, colors, done) {
   const when = done
     ? (x.dated ? `done ${dayLabel(x.done_on, { month: "short", day: "numeric" })}` : "ticked on its day")
@@ -76,6 +82,7 @@ function todoRow(x, colors, done) {
   return todoItem(x, { done, colors, when, onToggle: (checked, box) => setTodoDone(x, checked, box) });
 }
 
+// Tick or untick a todo from the Todos page, then show the page again.
 async function setTodoDone(x, done, box) {
   box.disabled = true;
   try {

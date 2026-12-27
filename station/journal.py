@@ -24,12 +24,12 @@ from typing import Any
 
 import yaml
 
-from .entries import Entry, EntryError
-from .layout import DEFAULT_FOLDER, DEFAULT_FORMAT, Layout, LayoutError, format_date, render_template
+from .entries import Entry, EntryError, load_yaml
+from .layout import DEFAULT_FOLDER, DEFAULT_FORMAT, Layout, format_date, render_template
 from .entries import count_words
 from .index import Index, SyncResult
 from .themes import Theme, load_themes, write_builtin_themes
-from .trackers import Tracker, TrackerError, TrackerSet, quartile_cuts, square, ID_RE
+from .trackers import Tracker, TrackerError, TrackerSet, square, ID_RE
 
 CURSOR = "{{cursor}}"
 
@@ -50,6 +50,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "week_start": "monday",
     "writing_font": "mono",   # mono, serif or sans
     # How many open todos and recent entries the dashboard lists.
+    # How done dates are written after ticked todos: plain "(done 2026-12-26)",
+    # tasks "✅ 2026-12-26" (Obsidian Tasks plugin) or dataview "[completion:: 2026-12-26]".
+    "done_style": "plain",
     "dashboard_todos": 5,
     # Tags that set a todo's priority, highest first. They aren't categories.
     "priority_tags": ["high", "medium", "low"],
@@ -76,18 +79,23 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 
 
 def _xdg(var: str, fallback: str) -> Path:
+    """A standard Linux folder (like ~/.config), honouring the XDG_… setting if the system has
+    one."""
     return Path(os.environ.get(var) or Path.home() / fallback)
 
 
 def config_dir() -> Path:
+    """Where Station keeps its own setup: ~/.config/station."""
     return _xdg("XDG_CONFIG_HOME", ".config") / "station"
 
 
 def cache_dir() -> Path:
+    """Where Station keeps its index: ~/.cache/station."""
     return _xdg("XDG_CACHE_HOME", ".cache") / "station"
 
 
 def saved_journal_path() -> Path | None:
+    """The journal folder chosen with 'station init', or None if there isn't one yet."""
     cfg = config_dir() / "config.yaml"
     old = _xdg("XDG_CONFIG_HOME", ".config") / "lantern" / "config.yaml"
     if not cfg.exists() and old.exists():
@@ -96,12 +104,13 @@ def saved_journal_path() -> Path | None:
         cfg.write_text(old.read_text(encoding="utf-8"), encoding="utf-8")
     if not cfg.exists():
         return None
-    data = yaml.safe_load(cfg.read_text(encoding="utf-8")) or {}
+    data = load_yaml(cfg.read_text(encoding="utf-8")) or {}
     p = data.get("journal")
     return Path(p).expanduser() if p else None
 
 
 def save_journal_path(path: Path) -> None:
+    """Remember which folder is the journal."""
     cfg = config_dir() / "config.yaml"
     cfg.parent.mkdir(parents=True, exist_ok=True)
     cfg.write_text(yaml.safe_dump({"journal": str(path)}), encoding="utf-8")
@@ -124,7 +133,10 @@ class Cell:
 
 
 class Journal:
+    """A journal folder and everything Station does with it: notes, trackers, settings, themes,
+    todos."""
     def __init__(self, root: Path, *, cache: Path | None = None):
+        """Open an existing journal folder: read its trackers and settings, and open its index."""
         self.root = Path(root).expanduser().resolve()
         if not self.root.is_dir():
             raise FileNotFoundError(f"no journal folder at {self.root}")
@@ -145,6 +157,7 @@ class Journal:
 
     @classmethod
     def create(cls, root: Path, *, starter_trackers: bool = True, **kw) -> "Journal":
+        """Make a new journal folder (or fill in what an existing one is missing) and open it."""
         root = Path(root).expanduser()
         root.mkdir(parents=True, exist_ok=True)
         if not (root / "trackers.yaml").exists():
@@ -161,9 +174,11 @@ class Journal:
         return j
 
     def close(self) -> None:
+        """Close the journal's index."""
         self.index.close()
 
     def sync(self, full: bool = False) -> SyncResult:
+        """Bring the index up to date with the notes on disk."""
         return self.index.sync(full=full)
 
     def reload_trackers(self) -> None:
@@ -181,21 +196,38 @@ class Journal:
 
     @property
     def settings(self) -> dict[str, Any]:
-        data = {}
-        if self.settings_file.exists():
-            data = yaml.safe_load(self.settings_file.read_text(encoding="utf-8")) or {}
-        return {**DEFAULT_SETTINGS, **data}
+        """The journal's settings: settings.yaml, with defaults for anything it leaves out.
+
+        The file is read again only when it has changed on disk (for example
+        when you edit it by hand), not every time a setting is needed.
+        """
+        try:
+            stamp = self.settings_file.stat().st_mtime_ns
+        except OSError:
+            stamp = None
+        cached = getattr(self, "_settings_cache", None)
+        if cached is None or cached[0] != stamp:
+            data = {}
+            if stamp is not None:
+                data = load_yaml(self.settings_file.read_text(encoding="utf-8")) or {}
+            cached = (stamp, {**DEFAULT_SETTINGS, **data})
+            self._settings_cache = cached
+        return dict(cached[1])      # a copy, so a caller changing it can't change the cache
 
     def set_setting(self, key: str, value: Any) -> None:
+        """Change one setting and save settings.yaml."""
         s = self.settings
         s[key] = value
         self.settings_file.write_text("# Station settings\n" + yaml.safe_dump(s, sort_keys=False),
                                       encoding="utf-8")
+        self._settings_cache = None
 
     def themes(self) -> dict[str, Theme]:
+        """Every colour theme: the built-in ones and any files in the themes folder."""
         return load_themes(self.themes_dir)
 
     def theme(self, system_dark: bool | None = None) -> Theme:
+        """The theme in use (following the desktop's light or dark mode, if that's switched on)."""
         s, themes = self.settings, self.themes()
         slug = s["theme"]
         if s.get("follow_system") and system_dark is not None:
@@ -206,15 +238,18 @@ class Journal:
 
     @property
     def entries_dir(self) -> Path:
+        """The folder the notes are kept in."""
         return self.layout.folder
 
     def _layout(self, settings: dict[str, Any]) -> Layout:
+        """Where entries go and how they're named, from the settings."""
         folder = Path(str(settings.get("entries_folder") or DEFAULT_FOLDER)).expanduser()
         if not folder.is_absolute():
             folder = self.root / folder
         return Layout(folder, str(settings.get("entry_format") or DEFAULT_FORMAT))
 
     def path_for(self, d: dt.date) -> Path:
+        """The file a day's note is (or would be) kept in."""
         return self.layout.path_for(d)
 
     def set_layout(self, folder: str, fmt: str, *, move: bool = False) -> dict[str, Any]:
@@ -245,6 +280,8 @@ class Journal:
         return report
 
     def entry(self, d: dt.date, *, create: bool = False) -> Entry | None:
+        """A day's note, or None if it has none; with create=True a new one is made (never for a
+        future day)."""
         p = self.path_for(d)
         if p.exists():
             return Entry.read(p, date=d)
@@ -259,6 +296,7 @@ class Journal:
 
     @property
     def template_path(self) -> Path | None:
+        """The template file for new notes, or None if templates are switched off."""
         name = str(self.settings.get("entry_template") or "").strip()
         if not name:
             return None
@@ -272,12 +310,23 @@ class Journal:
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(DEFAULT_TEMPLATE, encoding="utf-8")
 
+    def _template_text(self) -> str:
+        """The template file's text, read again only when the file changes."""
+        p = self.template_path
+        try:
+            stamp = (str(p), p.stat().st_mtime_ns) if p is not None else None
+        except OSError:
+            stamp = None
+        cached = getattr(self, "_template_cache", None)
+        if cached is None or cached[0] != stamp:
+            text = p.read_text(encoding="utf-8") if stamp else ""
+            cached = (stamp, text)
+            self._template_cache = cached
+        return cached[1]
+
     def _template(self, d: dt.date) -> tuple[dict[str, Any], str, int | None]:
         """A new day's properties, text, and where the cursor starts in the text."""
-        p = self.template_path
-        text = ""
-        if p is not None and p.is_file():
-            text = p.read_text(encoding="utf-8")
+        text = self._template_text()
         if not text.strip():
             pattern = str(self.settings.get("entry_title") or "").strip()
             text = format_date(pattern, d) + "\n\n" if pattern else ""
@@ -303,9 +352,11 @@ class Journal:
         return self._template(d)[1]
 
     def new_cursor(self, d: dt.date) -> int | None:
+        """Where the cursor starts in a new note (the template's {{cursor}}), or None."""
         return self._template(d)[2]
 
     def new_entry(self, d: dt.date) -> Entry:
+        """A new, unsaved note for a day, filled in from the template."""
         meta, body, _ = self._template(d)
         return Entry(date=d, meta={"date": d, **meta}, body=body, path=self.path_for(d))
 
@@ -329,6 +380,7 @@ class Journal:
         return max(0, total)
 
     def save(self, entry: Entry) -> Path:
+        """Save a note to its file and update the index straight away."""
         if entry.path is None:
             entry.path = self.path_for(entry.date)
         entry.write(order=self.trackers.ids)
@@ -338,6 +390,7 @@ class Journal:
     # ---- logging values --------------------------------------------------
 
     def tracker(self, tid: str) -> Tracker:
+        """The tracker with this id; an error if there isn't one."""
         t = self.trackers.get(tid)
         if t is None:
             raise TrackerError(f"no tracker called {tid!r}")
@@ -367,6 +420,7 @@ class Journal:
         return value
 
     def unset(self, tid: str, d: dt.date | None = None) -> None:
+        """Remove a tracker's value from a day."""
         entry = self.entry(d or dt.date.today())
         if entry and tid in entry.meta:
             entry.set(tid, None)
@@ -375,11 +429,53 @@ class Journal:
     # ---- todos -----------------------------------------------------------
 
     @property
+    def done_style(self) -> str:
+        """How done dates are written: "plain", "tasks" or "dataview" (see entries.DONE_RE)."""
+        from .entries import DONE_STYLES
+        style = str(self.settings.get("done_style") or "plain").lower()
+        return style if style in DONE_STYLES else "plain"
+
+    def convert_done_dates(self, dry_run: bool = False) -> dict[str, int]:
+        """Rewrite every done date in every note in the chosen style, such as
+        ✅ 2026-12-26 → (done 2026-12-26). Only the todo lines change; nothing
+        else in a note is touched. Returns how many todos and notes changed."""
+        from .entries import DONE_RE, TODO_RE, done_date, done_marker
+        style = self.done_style
+        todos = notes = 0
+        for d, path in self.index.iter_files():
+            text = path.read_text(encoding="utf-8")
+            lines = text.split("\n")
+            changed = False
+            for i, line in enumerate(lines):
+                m = TODO_RE.match(line)
+                when = DONE_RE.search(line) if m else None
+                if not when:
+                    continue
+                new = done_marker(done_date(when), style)
+                rest = DONE_RE.sub(" ", m.group("text")).strip()
+                rebuilt = f"{m.group('indent')}{m.group('bullet')} [{m.group('mark')}] {rest} {new}"
+                if rebuilt != line:
+                    lines[i] = rebuilt
+                    todos += 1
+                    changed = True
+            if changed:
+                notes += 1
+                if not dry_run:
+                    tmp = path.with_suffix(".md.tmp")
+                    tmp.write_text("\n".join(lines), encoding="utf-8")
+                    tmp.replace(path)
+        if not dry_run and notes:
+            self.sync()
+        return {"todos": todos, "notes": notes, "style": style}
+
+    @property
     def priority_tags(self) -> list[str]:
+        """The tags that mean high, medium and low priority (highest first)."""
         p = self.settings.get("priority_tags") or []
         return [str(x).lower().lstrip("#") for x in p][:3] if isinstance(p, list) else []
 
     def todos(self, *, tag: str | None = None, done: bool | None = False) -> list[dict[str, Any]]:
+        """Todos from every note, with their title, tags, done date and priority worked out."""
         from .entries import DONE_RE, PRIORITY_SYMBOL_RE, TAG_RE, todo_priority
         import re
         out = []
@@ -397,6 +493,7 @@ class Journal:
         return out
 
     def todos_by_tag(self) -> dict[str, list[dict[str, Any]]]:
+        """Open todos grouped by tag ('untagged' last)."""
         groups: dict[str, list[dict[str, Any]]] = {}
         for t in self.todos():
             for tag in t["tags"] or ["untagged"]:
@@ -427,7 +524,8 @@ class Journal:
         if level:
             text += f" #{ptags[3 - level]}"
         if done:
-            text += f" ✅ {done.group(1)}"
+            from .entries import done_date, done_marker
+            text += " " + done_marker(done_date(done), self.done_style)
         lines[ln] = f"{m.group('indent')}{m.group('bullet')} [{m.group('mark')}] {text}"
         entry.body = "\n".join(lines)
         self.save(entry)
@@ -443,12 +541,14 @@ class Journal:
         if entry is None:
             raise EntryError(f"no entry for {d}")
         row = next((r for r in self.index.todos(done=None) if r["date"] == day and r["line"] == ln), None)
-        entry.set_todo(ln, done, expect_text=row["text"] if row else None, on=dt.date.today())
+        entry.set_todo(ln, done, expect_text=row["text"] if row else None, on=dt.date.today(),
+                       style=self.done_style)
         self.save(entry)
 
     # ---- squares, streaks and stats ----------------------------------------
 
     def heatmap(self, tid: str, start: dt.date, end: dt.date) -> list[Cell]:
+        """One square per day between two dates for a tracker: its shade, colour tone and value."""
         t = self.tracker(tid)
         values = self.index.values(tid, start, end)
         history = None
@@ -484,6 +584,7 @@ class Journal:
         return n
 
     def stats(self, tid: str, start: dt.date, end: dt.date) -> dict[str, Any]:
+        """Totals, averages, highest, lowest and more for a tracker over a range of days."""
         t = self.tracker(tid)
         nums = self.index.numbers(tid, start, end)
         series = [nums[d] for d in sorted(nums)]
@@ -510,14 +611,6 @@ class Journal:
             vals = self.index.values(tid, start, end)
             out["items"] = [i for d in sorted(vals) for i in (vals[d] or [])]
         return out
-
-    def word_cuts(self) -> list[float]:
-        """Where the word-count shades change, from the past year of writing."""
-        today = dt.date.today()
-        words = next((t for t in self.trackers if t.source == "word_count"), None)
-        if not words:
-            return []
-        return quartile_cuts(list(self.index.numbers(words.id, today - dt.timedelta(days=365), today).values()))
 
     # ---- managing trackers -------------------------------------------------
 
@@ -603,6 +696,7 @@ class Journal:
         return {"tracker": new, "changed": len(planned)}
 
     def reorder_trackers(self, ids: list[str]) -> None:
+        """Put the trackers in a new order and save trackers.yaml."""
         if sorted(ids) != sorted(self.trackers.ids):
             raise TrackerError("the new order must list every tracker once")
         by_id = {t.id: t for t in self.trackers}
@@ -701,15 +795,7 @@ class Journal:
         return changed
 
     def retire_tracker(self, tid: str, retired: bool = True) -> None:
+        """Hide a tracker (or bring it back); everything logged for it stays in the notes."""
         self.tracker(tid).retired = retired
         self.trackers.save(self.trackers_file)
         self.reload_trackers()
-
-    def add_tracker(self, data: dict[str, Any]) -> Tracker:
-        t = Tracker.from_dict(data)
-        if self.trackers.get(t.id):
-            raise TrackerError(f"there's already a tracker called {t.id!r}")
-        self.trackers.trackers.append(t)
-        self.trackers.save(self.trackers_file)
-        self.reload_trackers()
-        return t

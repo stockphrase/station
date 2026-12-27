@@ -19,6 +19,7 @@ const TYPE_INFO = {
   computed: ["Counted", "Worked out from your writing; there's nothing to log by hand."],
 };
 
+// Load the trackers from the server and draw the tracker editor.
 async function showTrackers() {
   const { data } = await api("GET", "trackers");
   ted.list = data.trackers;
@@ -30,6 +31,8 @@ async function showTrackers() {
   renderTrackers();
 }
 
+// Start editing a tracker (or a new one); refused, returning "kept", if there are unsaved
+// changes.
 function selectTracker(id, force = false) {
   if (ted.dirty && !force && id !== ted.sel) {
     ted.problem = "Save or discard your changes first.";
@@ -54,6 +57,7 @@ function selectTracker(id, force = false) {
   }
 }
 
+// Make a name usable in notes: "Sleep hours" → "sleep_hours".
 function slug(name) {
   let s = name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
   if (s && !/^[a-z]/.test(s)) s = "t_" + s;
@@ -74,6 +78,8 @@ function change(fn, { redraw = "form" } = {}) {
   else refreshFormBits();
 }
 
+// After typing, update only what depends on it: the title, the preview, the Save area and the
+// colours.
 function refreshFormBits() {
   const d = ted.draft;
   const title = document.getElementById("trk-title");
@@ -111,6 +117,7 @@ function renderTrackers() {
   }
 }
 
+// Redraw the form on the right (but not the list), keeping the cursor where it was.
 function renderTrackerFormInPlace() {
   const wrap = document.getElementById("trk-form-wrap");
   if (!wrap) return renderTrackers();
@@ -129,6 +136,7 @@ function renderTrackerFormInPlace() {
   }
 }
 
+// The list of trackers on the left, with retired ones below.
 function renderTrackerList() {
   const active = ted.list.filter((t) => !t.retired), retired = ted.list.filter((t) => t.retired);
   const row = (t) => h("li", {
@@ -160,6 +168,7 @@ function renderTrackerList() {
     retired.length ? h("ul", { role: "listbox", "aria-label": "Retired trackers" }, ...retired.map(row)) : null);
 }
 
+// Move a tracker one place up (-1) or down (+1) in the list.
 async function moveTracker(id, dir) {
   const ids = ted.list.map((t) => t.id), i = ids.indexOf(id), j = i + dir;
   if (j < 0 || j >= ids.length) return;
@@ -168,6 +177,7 @@ async function moveTracker(id, dir) {
   document.querySelector(`.trk-row[data-id="${id}"]`)?.focus();
 }
 
+// Put a dragged tracker where it was dropped.
 async function dropTracker(id, onto) {
   if (!id || id === onto) return;
   const ids = ted.list.map((t) => t.id).filter((x) => x !== id);
@@ -175,6 +185,7 @@ async function dropTracker(id, onto) {
   await saveOrder(ids);
 }
 
+// Save the trackers' new order.
 async function saveOrder(ids) {
   try {
     const { data } = await api("PUT", "trackers/order", { ids });
@@ -191,11 +202,13 @@ function field(label, control, hint) {
     hint ? h("span", { class: "trk-hint" }, hint) : null);
 }
 
+// A text box for the form, calling onChange with what's typed.
 function textIn(id, value, onChange, attrs = {}) {
   return h("input", { class: "text-in", id, type: "text", value: value ?? "", ...attrs,
     oninput: (e) => onChange(e.target.value) });
 }
 
+// A number box for the form, calling onChange with the number (or nothing, if it's emptied).
 function numIn(id, value, onChange, attrs = {}) {
   return h("input", { class: "text-in", id, type: "number", step: "any", value: value ?? "", ...attrs,
     oninput: (e) => onChange(e.target.value === "" ? undefined : Number(e.target.value)) });
@@ -252,6 +265,7 @@ function renderTrackerForm() {
     h("h2", { class: "detail-name", id: "trk-title" }, isNew ? "New tracker" : d.name || "Untitled"), ...parts);
 }
 
+// The buttons along the bottom of the form: Retire, Discard, Save, and a message.
 function actionButtons() {
   const d = ted.draft, isNew = ted.orig === null;
   const msg = ted.saving ? "Saving…" : ted.problem || ted.note;
@@ -262,11 +276,13 @@ function actionButtons() {
     h("button", { class: "primary-btn", disabled: ted.saving, onclick: saveTracker }, isNew ? "Add tracker" : "Save")];
 }
 
+// Redraw just the buttons along the bottom of the form.
 function renderActions() {
   const bar = document.getElementById("trk-actions");
   if (bar) bar.replaceChildren(...actionButtons().filter(Boolean));
 }
 
+// Starting settings for a new tracker of a type (a range for a scale, fields for sessions …).
 function defaultsFor(type) {
   if (type === "scale") return { min: 1, max: 10 };
   if (type === "choice") return { options: [] };
@@ -275,6 +291,7 @@ function defaultsFor(type) {
   return {};
 }
 
+// The part of the form that depends on the tracker's type.
 function typeFields(d) {
   const out = [];
   if (d.type === "number") {
@@ -314,6 +331,7 @@ function typeFields(d) {
   return out;
 }
 
+// The table of a session tracker's fields, with fields found only in the notes below it.
 function fieldsEditor(d) {
   const fs = d.fields || [];
   const numeric = fs.filter((f) => f.type === "number");
@@ -401,6 +419,7 @@ function fieldsEditor(d) {
         "What makes a day’s square brighter."), h("span")));
 }
 
+// The colour section: the swatches and the colour-code box.
 function colorPicker(d) {
   const current = (d.color || "").toUpperCase();
   const setColour = (v, fromBox) => {
@@ -420,6 +439,7 @@ function colorPicker(d) {
     h("div", { class: "swatches" }, h("span", { id: "trk-swatches", class: "swatch-set" }, ...swatchButtons()), code));
 }
 
+// The colour swatches: the theme's, the theme's colours, and the rainbow one for any colour.
 function swatchButtons() {
   const current = (ted.draft.color || "").toUpperCase();
   const palette = ted.colors.map((c) => c.toUpperCase());
@@ -440,11 +460,13 @@ function swatchButtons() {
   return [swatch(null, "The theme’s colours"), ...palette.map((c, i) => swatch(c, `Colour ${i + 1}`)), chooser];
 }
 
+// Redraw just the swatches, to show which is chosen.
 function renderSwatches() {
   const set = document.getElementById("trk-swatches");
   if (set) set.replaceChildren(...swatchButtons());
 }
 
+// An example of how the tracker's values are written in a note.
 function preview(d) {
   const id = d.id || "name";
   switch (d.type) {
@@ -477,6 +499,7 @@ function cleaned(d) {
   return out;
 }
 
+// Check the form, then send the tracker to the server to be saved.
 async function saveTracker() {
   const d = ted.draft;
   if (!d.name || !d.name.trim()) { ted.problem = "Give it a name."; return renderActions(); }
@@ -509,6 +532,7 @@ async function saveTracker() {
   }
 }
 
+// Retire the tracker (or bring it back) and save.
 async function retireToggle() {
   if (ted.dirty) { ted.problem = "Save or discard your changes first."; return renderActions(); }
   ted.draft.retired = !ted.draft.retired;

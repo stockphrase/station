@@ -41,12 +41,14 @@ RESET = "\033[0m"
 
 
 def _rgb(hex_color: str, bg: bool = False) -> str:
+    """The terminal code that switches text (or the background) to a hex colour like #FAA41A."""
     h = hex_color.lstrip("#")
     r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
     return f"\033[{48 if bg else 38};2;{r};{g};{b}m"
 
 
 def _date(s: str | None) -> dt.date:
+    """Turn what was typed after --date (2026-12-25, 'today', 'yesterday') into a date."""
     if not s or s == "today":
         return dt.date.today()
     if s == "yesterday":
@@ -58,6 +60,8 @@ def _date(s: str | None) -> dt.date:
 
 
 def _open(args) -> Journal:
+    """Open the journal named with --journal, or the one set up with 'station init', and bring
+    its index up to date."""
     root = Path(args.journal).expanduser() if args.journal else saved_journal_path()
     if root is None:
         raise SystemExit("No journal yet. Create one with:  station init ~/Journal")
@@ -69,6 +73,8 @@ def _open(args) -> Journal:
 
 
 def _parse_log_value(t, parts: list[str]):
+    """Turn the words typed after 'station log TRACKER' into a value: field=value pairs for
+    sessions, else the text."""
     if t.type == "composite":
         session = {}
         for p in parts:
@@ -81,6 +87,7 @@ def _parse_log_value(t, parts: list[str]):
 
 
 def _fmt(t, v) -> str:
+    """Show a tracker's value the way a person would write it, for 'station show'."""
     if v is None:
         return "—"
     if t.type == "checkbox":
@@ -110,6 +117,7 @@ def _fmt(t, v) -> str:
 # ---- commands --------------------------------------------------------------
 
 def cmd_init(args):
+    """station init FOLDER: create (or open) a journal folder and remember it."""
     root = Path(args.path).expanduser()
     existed = (root / "trackers.yaml").exists()
     j = Journal.create(root, starter_trackers=not args.empty)
@@ -120,12 +128,14 @@ def cmd_init(args):
 
 
 def cmd_today(args):
+    """station today: make sure a day's note exists and print where it is."""
     j = _open(args)
     e = j.entry(_date(args.date), create=True)
     print(e.path)
 
 
 def cmd_log(args):
+    """station log TRACKER VALUE: set a tracker's value for a day (or clear it with --clear)."""
     j = _open(args)
     t = j.tracker(args.tracker)
     if args.clear:
@@ -139,6 +149,7 @@ def cmd_log(args):
 
 
 def cmd_show(args):
+    """station show [DATE]: print a day's tracker values and todos."""
     j = _open(args)
     d = _date(args.date)
     e = j.entry(d)
@@ -158,6 +169,7 @@ def cmd_show(args):
 
 
 def cmd_todos(args):
+    """station todos: list open todos from every entry, grouped by tag."""
     j = _open(args)
     items = j.todos(tag=args.tag, done=None if args.all else False)
     if not items:
@@ -174,12 +186,14 @@ def cmd_todos(args):
 
 
 def cmd_done(args):
+    """station done ID: tick a todo (or untick it with --undo)."""
     j = _open(args)
     j.set_todo(args.id, not args.undo)
     print(("Reopened " if args.undo else "Done: ") + args.id)
 
 
 def cmd_heatmap(args):
+    """station heatmap TRACKER: draw a tracker's last weeks as coloured squares in the terminal."""
     j = _open(args)
     t = j.tracker(args.tracker)
     theme = j.themes().get(args.theme) if args.theme else j.theme()
@@ -213,6 +227,7 @@ def cmd_heatmap(args):
 
 
 def cmd_summary(args):
+    """station summary: this month at a glance, one line per tracker."""
     j = _open(args)
     today = dt.date.today()
     start = today.replace(day=1)
@@ -249,6 +264,7 @@ def cmd_summary(args):
 
 
 def cmd_trackers(args):
+    """station trackers: list the trackers, and any values in notes that no tracker owns."""
     j = _open(args)
     for t in j.trackers:
         flag = "  (retired)" if t.retired else ""
@@ -259,12 +275,15 @@ def cmd_trackers(args):
 
 
 def cmd_rename(args):
+    """station rename-tracker OLD NEW: rename a tracker here and in every entry."""
     j = _open(args)
     n = j.rename_tracker(args.old, args.new)
     print(f"Renamed {args.old} → {args.new} in trackers.yaml and {n} entries")
 
 
 def cmd_remove_field(args):
+    """station remove-field TRACKER FIELD…: stop showing fields of a session tracker (logged
+    values stay)."""
     j = _open(args)
     removed = j.remove_fields(args.tracker, args.fields)
     t = j.tracker(args.tracker)
@@ -277,6 +296,8 @@ def cmd_remove_field(args):
 
 
 def cmd_rename_field(args):
+    """station rename-field TRACKER OLD NEW: rename a session tracker's field, in every logged
+    session too."""
     j = _open(args)
     n = j.rename_field(args.tracker, args.old, args.new)
     t = j.tracker(args.tracker)
@@ -285,12 +306,16 @@ def cmd_rename_field(args):
 
 
 def cmd_retire(args):
+    """station retire TRACKER: hide a tracker but keep its history (or bring it back with
+    --restore)."""
     j = _open(args)
     j.retire_tracker(args.tracker, retired=not args.restore)
     print(("Restored " if args.restore else "Retired ") + args.tracker)
 
 
 def cmd_themes(args):
+    """station themes: list the colour themes and any problems in them; --use NAME switches
+    theme."""
     j = _open(args)
     current = j.theme().slug
     for slug, th in j.themes().items():
@@ -307,6 +332,8 @@ def cmd_themes(args):
 
 
 def cmd_reindex(args):
+    """station reindex: bring the index up to date with the notes (--full rebuilds it from
+    scratch)."""
     j = _open(args)
     res = j.sync(full=args.full)
     print(f"Indexed {res.read} files, removed {res.removed}" + (" (full rebuild)" if res.rebuilt else ""))
@@ -315,6 +342,7 @@ def cmd_reindex(args):
 
 
 def cmd_app(args):
+    """station (or station app): open the app window."""
     from .app import run
     root = Path(args.journal).expanduser() if args.journal else saved_journal_path()
     if root is None:
@@ -323,6 +351,7 @@ def cmd_app(args):
 
 
 def cmd_entries(args):
+    """station entries: show, or change, where entries are kept and how their files are named."""
     j = _open(args)
     if not args.folder and not args.format:
         print(f"Entries are in {j.entries_dir}")
@@ -352,6 +381,8 @@ def cmd_entries(args):
 
 
 def cmd_import_jrnl(args):
+    """station import-jrnl FILE: turn a jrnl export into daily notes (preview first with --dry-
+    run)."""
     from .importers import import_jrnl
     j = _open(args)
     r = import_jrnl(j, Path(args.file), dry_run=args.dry_run)
@@ -374,7 +405,22 @@ def cmd_import_jrnl(args):
         print("\nNothing was written. Run it again without --dry-run to import.")
 
 
+def cmd_convert_done_dates(args):
+    """station convert-done-dates: rewrite every done date in the style chosen in Settings."""
+    j = _open(args)
+    r = j.convert_done_dates(dry_run=args.dry_run)
+    example = {"plain": "(done 2026-12-26)", "tasks": "✅ 2026-12-26", "dataview": "[completion:: 2026-12-26]"}[r["style"]]
+    many = lambda n, word: f"{n} {word}" + ("" if n == 1 else "s")
+    if not r["todos"]:
+        print(f"Every done date is already written like {example}. Nothing to change.")
+    elif args.dry_run:
+        print(f"Would rewrite {many(r['todos'], 'done date')} in {many(r['notes'], 'note')}, like {example}. Nothing was changed.")
+    else:
+        print(f"Rewrote {many(r['todos'], 'done date')} in {many(r['notes'], 'note')}, like {example}.")
+
+
 def cmd_demo(args):
+    """station demo FOLDER: fill an empty folder with made-up entries, for trying Station out."""
     from .demo import make_demo
     j = make_demo(Path(args.path), days=args.days)
     print(f"Demo journal with {len(j.index.dates())} entries at {j.root}")
@@ -382,6 +428,7 @@ def cmd_demo(args):
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Read the command typed in the terminal and run the matching cmd_ function."""
     p = argparse.ArgumentParser(prog="station", description="A markdown journal with trackers.")
     p.add_argument("--journal", help="journal folder (default: the one from `station init`)")
     sub = p.add_subparsers(dest="cmd")
@@ -426,6 +473,9 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("import-jrnl", help="bring in entries from a jrnl export")
     s.add_argument("file"); s.add_argument("--dry-run", action="store_true", help="show what would happen, write nothing")
     s.set_defaults(fn=cmd_import_jrnl)
+    s = sub.add_parser("convert-done-dates", help="rewrite done dates in the style chosen in Settings")
+    s.add_argument("--dry-run", action="store_true", help="show how many would change, change nothing")
+    s.set_defaults(fn=cmd_convert_done_dates)
     s = sub.add_parser("demo", help="make a sample journal"); s.add_argument("path")
     s.add_argument("--days", type=int, default=200); s.set_defaults(fn=cmd_demo)
 

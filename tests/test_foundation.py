@@ -70,7 +70,8 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(s.other, ["A note under it"])
         self.assertEqual(s.writing, "Intro.\n\n## Later\nMore writing.")
         again = join_todo_section(s.writing, s.heading, s.items, s.other)
-        self.assertEqual(again, "Intro.\n\n## Later\nMore writing.\n\n## To-do\n- [ ] One #home\n- [x] Two ✅ 2026-12-20\nA note under it")
+        # Read as ✅, written back in the default plain style.
+        self.assertEqual(again, "Intro.\n\n## Later\nMore writing.\n\n## To-do\n- [ ] One #home\n- [x] Two (done 2026-12-20)\nA note under it")
         self.assertEqual(split_todo_section("No todos here.").heading, None)
 
     def test_todos_and_tags(self):

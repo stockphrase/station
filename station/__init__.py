@@ -5,4 +5,4 @@ YAML block with tracked values, followed by free-form writing. Everything in
 this package is a view over those files; the files are the source of truth.
 """
 
-__version__ = "0.17.2"
+__version__ = "0.18.1"

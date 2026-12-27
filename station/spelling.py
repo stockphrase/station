@@ -32,13 +32,17 @@ def available() -> dict[str, Path]:
 
 @dataclass
 class Rule:
+    """One rule from a dictionary's .aff file: what to cut off a word, what to add, and when it
+    applies."""
     strip: str
     add: str
     condition: re.Pattern
 
 
 class Dictionary:
+    """Every word form in one language's dictionary, ready for checking and suggestions."""
     def __init__(self, dic: Path):
+        """Read a language's .dic and .aff files."""
         self.words: set[str] = set()
         self.nosuggest: set[str] = set()
         self.rep: list[tuple[str, str]] = []
@@ -48,6 +52,8 @@ class Dictionary:
     # ---- reading ---------------------------------------------------------
 
     def _load(self, aff: Path, dic: Path) -> None:
+        """Read the rules from the .aff file, then use them to make every form of every word in
+        the .dic file."""
         pfx: dict[str, tuple[bool, list[Rule]]] = {}
         sfx: dict[str, tuple[bool, list[Rule]]] = {}
         nosuggest_flag = None
@@ -106,10 +112,9 @@ class Dictionary:
 
     # ---- checking --------------------------------------------------------
 
-    def known(self, word: str) -> bool:
-        return word in self.words
-
     def check(self, word: str, extra: set[str] = frozenset()) -> bool:
+        """True if a word is spelled right (allowing for capitals, apostrophes, hyphens and your
+        own words)."""
         w = word.replace("’", "'").strip("'")
         if not w or any(c.isdigit() for c in w) or len(w) == 1:
             return True
@@ -126,15 +131,18 @@ class Dictionary:
         return False
 
     def suggest(self, word: str, extra: set[str] = frozenset(), limit: int = 6) -> list[str]:
+        """Likely corrections for a misspelled word, most likely first."""
         w = word.replace("’", "'")
         low = w.lower()
         def ok(c: str) -> bool:
+            """True if a suggestion is a real word (or two real words) that may be suggested."""
             if " " in c:
                 return all(ok(p) for p in c.split())
             return (c in self.words or c in extra) and c not in self.nosuggest
         seen: list[str] = []
 
         def add(c: str):
+            """Add a suggestion, unless it's already there or is the word itself."""
             if c not in seen and c != low:
                 seen.append(c)
 
@@ -172,6 +180,8 @@ class Dictionary:
         splits = [(w[:i], w[i:]) for i in range(len(w) + 1)]
         out: dict[str, int] = {}
         def put(c: str, rank: int):
+            """Note a possible correction, keeping the likeliest kind of typo if it's found
+            twice."""
             if c not in out or rank < out[c]:
                 out[c] = rank
         for a, b in splits:
@@ -193,6 +203,7 @@ _cache: dict[str, Dictionary] = {}
 
 
 def load(language: str) -> Dictionary | None:
+    """A language's dictionary, read once and then kept."""
     if language in _cache:
         return _cache[language]
     path = available().get(language)
@@ -207,6 +218,7 @@ BUILTIN = {"todo", "todos", "Todo", "Todos"}
 
 
 def personal_words(root: Path) -> set[str]:
+    """Your own words from dictionary.txt, plus a few Station uses (like 'todo')."""
     f = root / "dictionary.txt"
     if not f.exists():
         return set(BUILTIN)
@@ -214,6 +226,7 @@ def personal_words(root: Path) -> set[str]:
 
 
 def add_personal(root: Path, word: str) -> None:
+    """Add a word to dictionary.txt."""
     word = word.strip().replace("’", "'")
     if not word or len(word) > 60 or any(c.isspace() for c in word):
         raise ValueError("that can't be added to the dictionary")

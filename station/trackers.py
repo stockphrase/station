@@ -30,6 +30,7 @@ FIELD_TYPES = ("number", "text", "choice")
 SQUARE_STYLES = ("more", "zero", "limit")
 COMPUTED_SOURCES = ("word_count",)
 
+# What a tracker's id (its name in notes) may look like: sleep, coffee, sleep_hours.
 ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 # Squares are shaded on levels 0..4. 0 means "nothing" (empty square).
@@ -44,12 +45,15 @@ class TrackerError(ValueError):
 
 @dataclass
 class Field:
+    """One field of a session tracker, like exercise's 'duration': its name, kind, unit and
+    options."""
     id: str
     type: str = "text"
     unit: str | None = None
     options: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
+        """The field as it's written in trackers.yaml."""
         d: dict[str, Any] = {"id": self.id, "type": self.type}
         if self.unit:
             d["unit"] = self.unit
@@ -60,6 +64,7 @@ class Field:
 
 @dataclass
 class Tracker:
+    """One tracker from trackers.yaml: what it's called, what type it is, and how it's shown."""
     id: str
     name: str
     type: str
@@ -84,6 +89,7 @@ class Tracker:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "Tracker":
+        """Make a tracker from its entry in trackers.yaml, checking it makes sense."""
         if not isinstance(d, dict):
             raise TrackerError(f"tracker entry must be a mapping, got {d!r}")
         tid = str(d.get("id", "")).strip()
@@ -136,6 +142,7 @@ class Tracker:
         return t
 
     def validate(self) -> None:
+        """Check the settings fit the type (a scale needs a range, a choice needs options …)."""
         if self.type == "scale":
             if self.min is None or self.max is None:
                 raise TrackerError(f"{self.id}: a scale needs min and max")
@@ -155,6 +162,8 @@ class Tracker:
             raise TrackerError(f"{self.id}: square field {drive!r} is not one of its fields")
 
     def to_dict(self) -> dict[str, Any]:
+        """The tracker as it's written in trackers.yaml (leaving out settings that are at their
+        default)."""
         d: dict[str, Any] = {"id": self.id, "name": self.name, "type": self.type}
         for key in ("label", "color", "icon", "unit", "decimals", "min", "max", "low_label", "high_label", "source"):
             v = getattr(self, key)
@@ -191,6 +200,7 @@ class Tracker:
         return self.type != "computed"
 
     def get_field(self, fid: str) -> Field | None:
+        """A session tracker's field by name, or None."""
         return next((f for f in self.fields if f.id == fid), None)
 
     def normalize(self, raw: Any) -> Any:
@@ -319,6 +329,7 @@ DEFAULT_THRESHOLDS = {
 
 
 def _level_from_thresholds(x: float, thresholds: list[float]) -> int:
+    """Which shade (0–4) a number gets, given the numbers where each shade starts."""
     level = 0
     for i, t in enumerate(thresholds[:MAX_LEVEL]):
         if x >= t:
@@ -378,6 +389,7 @@ def quartile_cuts(values: list[float]) -> list[float]:
     if len(vals) < 4:
         return []
     def q(p: float) -> float:
+        """The value a given fraction of the way through the sorted values."""
         i = p * (len(vals) - 1)
         lo, hi = int(i), min(int(i) + 1, len(vals) - 1)
         return vals[lo] + (vals[hi] - vals[lo]) * (i - lo)
@@ -413,6 +425,7 @@ class TrackerSet:
     """All trackers from trackers.yaml, in their file order."""
 
     def __init__(self, trackers: list[Tracker]):
+        """Keep the trackers in order, refusing two with the same id."""
         ids = [t.id for t in trackers]
         dupes = {i for i in ids if ids.count(i) > 1}
         if dupes:
@@ -420,37 +433,47 @@ class TrackerSet:
         self.trackers = trackers
 
     def __iter__(self):
+        """Lets 'for t in trackers' go through them in order."""
         return iter(self.trackers)
 
     def __len__(self) -> int:
+        """How many trackers there are."""
         return len(self.trackers)
 
     def get(self, tid: str) -> Tracker | None:
+        """The tracker with this id, or None."""
         return next((t for t in self.trackers if t.id == tid), None)
 
     def active(self) -> list[Tracker]:
+        """The trackers that aren't retired."""
         return [t for t in self.trackers if not t.retired]
 
     def inputs(self) -> list[Tracker]:
+        """The active trackers you log by hand (not ones counted from your writing)."""
         return [t for t in self.active() if t.is_input]
 
     @property
     def ids(self) -> list[str]:
+        """Every tracker's id, in order."""
         return [t.id for t in self.trackers]
 
     @classmethod
     def defaults(cls) -> "TrackerSet":
+        """The starting trackers a new journal gets."""
         return cls([Tracker.from_dict(d) for d in DEFAULT_TRACKERS])
 
     @classmethod
     def load(cls, path: Path) -> "TrackerSet":
+        """Read trackers.yaml (or the starting trackers, if there isn't one)."""
         if not path.exists():
             return cls.defaults()
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        from .entries import load_yaml
+        data = load_yaml(path.read_text(encoding="utf-8")) or {}
         items = data.get("trackers") if isinstance(data, dict) else data
         return cls([Tracker.from_dict(d) for d in items or []])
 
     def save(self, path: Path) -> None:
+        """Write trackers.yaml, with a short explanation at the top."""
         header = (
             "# Station trackers. Edit here or in the app's Trackers screen.\n"
             "# Types: checkbox, number, scale, counter, choice, list, composite, computed.\n"
@@ -464,6 +487,7 @@ class TrackerSet:
 # ---- helpers ----------------------------------------------------------------
 
 def _to_float(raw: Any, label: str) -> float:
+    """A number from a value, or an error saying a number was expected."""
     if isinstance(raw, bool):
         raise TrackerError(f"{label}: expected a number, got {raw!r}")
     try:
@@ -478,6 +502,8 @@ def _tidy(v: float) -> float | int:
 
 
 def _atomic_write(path: Path, text: str) -> None:
+    """Write a file safely: to a temporary file first, then swapped into place, so a crash can't
+    leave half a file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(text, encoding="utf-8")

@@ -20,7 +20,7 @@ const INLINE_SRC = [
   /(<[a-zA-Z][\w+.-]*:[^>\s]+>|(?:https?|zotero|obsidian|file):\/\/[^\s<>()]+)/.source,  // 18    bare links
   /(?<![\w&\/])(#[A-Za-z][\w-]*)/.source,                  // 19    #tag
   /(!?\[\[)([^\]\n|]+)(?:\|([^\]\n]*))?(\]\])/.source,       // 20-23 [[Obsidian link|shown as]]
-  /(✅\s*\d{4}-\d{2}-\d{2})/.source,                               // 24    when a todo was done
+  /(\(done\s+\d{4}-\d{2}-\d{2}\)|✅\s*\d{4}-\d{2}-\d{2}|\[completion::\s*\d{4}-\d{2}-\d{2}\])/.source,  // 24 when a todo was done
   /(?<![\w@.\/])(@[A-Za-z][\w-]*)/.source,                           // 25    @mention
 ].join("|");
 
@@ -264,6 +264,7 @@ function createEditor(textarea, { onChange, onSaveKey, onPrevDay, onNextDay, onO
   return ed;
 }
 
+// The #tag or @mention at a position in a line, if there is one.
 function tagAt(line, ch) {
   const re = /(?<![\w&\/])#[A-Za-z][\w-]*|(?<![\w@.\/])@[A-Za-z][\w-]*/g;
   let m;
@@ -281,10 +282,18 @@ function linkAt(line, ch) {
   return null;
 }
 
-// ---- spellchecking --------------------------------------------------------------
+// Done dates, in any of the three ways Station reads them (see entries.py's DONE_RE).
+const DONE_PATTERN = /\s*(?:\(done\s+\d{4}-\d{2}-\d{2}\)|✅\s*\d{4}-\d{2}-\d{2}|\[completion::\s*\d{4}-\d{2}-\d{2}\])\s*/gu;
 
-const LETTERS = /[A-Za-z\u00C0-\u024F]/;
-const WORD_RE = /^[A-Za-z\u00C0-\u024F’']+(?:-[A-Za-z\u00C0-\u024F’']+)*/;
+// How a done date is written, in the style chosen in Settings.
+function doneMarker(day) {
+  const style = (window.state && state.settings && state.settings.done_style) || "plain";
+  if (style === "tasks") return "✅ " + day;
+  if (style === "dataview") return `[completion:: ${day}]`;
+  return `(done ${day})`;
+}
+
+// ---- spellchecking --------------------------------------------------------------
 
 // Parts of a line that aren't prose: links and their addresses, code, tags,
 // file paths, e-mail addresses.
@@ -296,6 +305,8 @@ function notProse(line) {
   return out;
 }
 
+// True if a word is spelled right, using the dictionary, your own words and words you've
+// ignored.
 function spelledRight(ed, word) {
   const { words, personal, ignored } = ed.spell;
   let w = word.replace(/’/g, "'").replace(/^'+|'+$/g, "");
@@ -339,6 +350,7 @@ function markSpelling(ed) {
   });
 }
 
+// The word at a position in a line, with where it starts and ends.
 function wordAt(line, ch) {
   const re = /[A-Za-z\u00C0-\u024F’']+(?:-[A-Za-z\u00C0-\u024F’']+)*/g;
   let m;
@@ -416,6 +428,7 @@ async function pickFileLink(cm, onStatus) {
   cm.focus();
 }
 
+// Mark the editor as empty or not (an empty one shows its hint text).
 function updateEmpty(ed) {
   ed.cm.getWrapperElement().classList.toggle("is-empty", ed.cm.getValue() === "");
 }
@@ -434,6 +447,8 @@ function continueList(cm) {
   cm.replaceSelection("\n" + m[1] + marker + m[5] + (m[6] ? "[ ] " : ""));
 }
 
+// Update the formatted look soon, once the browser is ready to draw (several requests become
+// one).
 function schedulePreview(ed, force) {
   if (ed.frame) cancelAnimationFrame(ed.frame);
   ed.frame = requestAnimationFrame(() => { ed.frame = 0; refreshPreview(ed, force); });
@@ -450,6 +465,8 @@ function activeLines(cm) {
   return out;
 }
 
+// Hide the markdown symbols on every line except those being edited, and mark the current
+// line.
 function refreshPreview(ed, force) {
   const cm = ed.cm;
   const active = activeLines(cm);
@@ -483,6 +500,7 @@ function refreshPreview(ed, force) {
   });
 }
 
+// What replaces a hidden piece of markdown on screen: a checkbox, a bullet, or nothing.
 function widget(ed, mk) {
   if (mk.kind === "bullet") {
     const s = document.createElement("span");
@@ -506,12 +524,12 @@ function widget(ed, mk) {
       const text = ed.cm.getLine(line);
       const at = text.indexOf("[", found.from.ch);
       if (at < 0) return;
-      // Ticking adds the day it was done ("✅ 2026-12-26", as Obsidian Tasks
-      // writes it); unticking takes it away.
+      // Ticking adds the day it was done, in the style chosen in Settings
+      // ("(done 2026-12-26)" unless changed); unticking takes it away.
       const done = mk.kind !== "checked";
       let next = text.slice(0, at) + (done ? "[x]" : "[ ]") + text.slice(at + 3);
-      next = next.replace(/\s*✅\s*\d{4}-\d{2}-\d{2}\s*/g, " ").replace(/\s+$/, "");
-      if (done) next += " ✅ " + isoDate(new Date());
+      next = next.replace(DONE_PATTERN, " ").replace(/\s+$/, "");
+      if (done) next += " " + doneMarker(isoDate(new Date()));
       ed.cm.replaceRange(next, { line, ch: 0 }, { line, ch: text.length }, "+toggle");
     });
     return box;

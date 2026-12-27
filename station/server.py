@@ -34,15 +34,17 @@ from .trackers import TrackerError
 
 WEB = Path(__file__).parent / "web"
 SETTING_KEYS = {"theme", "follow_system", "light_theme", "dark_theme", "writing_font", "spellcheck",
-                "dashboard_todos", "dashboard_recent"}
+                "dashboard_todos", "dashboard_recent", "done_style"}
 MAX_UPLOAD = 1 << 30   # 1 GB
 FONTS = {"mono", "serif", "sans"}
 
 
 class StationServer(HTTPServer):
+    """The local web server the app window talks to. Only this computer can reach it."""
     allow_reuse_address = True
 
     def __init__(self, journal: Journal, port: int = 0):
+        """Start listening on 127.0.0.1, and make the secret token the page must send."""
         super().__init__(("127.0.0.1", port), Handler)
         self.journal = journal
         self.token = secrets.token_urlsafe(24)
@@ -52,9 +54,12 @@ class StationServer(HTTPServer):
 
     @property
     def url(self) -> str:
+        """The address the window opens."""
         return f"http://127.0.0.1:{self.server_address[1]}/"
 
     def maybe_sync(self, every: float = 3.0) -> None:
+        """Bring the index up to date, at most once every few seconds, so notes edited elsewhere
+        show up."""
         now = time.monotonic()
         if now - self._last_sync >= every:
             self.journal.refresh_trackers()   # trackers.yaml may have been edited by hand
@@ -65,6 +70,7 @@ class StationServer(HTTPServer):
 # ---- payloads -----------------------------------------------------------------
 
 def _jsonable(v: Any) -> Any:
+    """Turn dates (and lists and dicts holding them) into text, so they can be sent to the page."""
     if isinstance(v, (dt.date, dt.datetime)):
         return v.isoformat()
     if isinstance(v, dict):
@@ -75,6 +81,8 @@ def _jsonable(v: Any) -> Any:
 
 
 def day_payload(j: Journal, d: dt.date) -> dict[str, Any]:
+    """Everything the journal page needs for one day: the writing, the todos, the tracker values
+    and more."""
     from .entries import split_todo_section
     j.refresh_trackers()   # trackers.yaml may have been edited by hand
     path = j.path_for(d)
@@ -112,6 +120,7 @@ def day_payload(j: Journal, d: dt.date) -> dict[str, Any]:
 
 
 def _cursor_in_writing(j: Journal, d: dt.date) -> int | None:
+    """Where the cursor starts on a new day, measured in the writing the page shows."""
     from .entries import split_todo_section
     c = j.new_cursor(d)
     if c is None:
@@ -121,6 +130,7 @@ def _cursor_in_writing(j: Journal, d: dt.date) -> int | None:
 
 
 def tracker_payload(j: Journal, retired: bool = False) -> list[dict[str, Any]]:
+    """The trackers, as the page needs them (with extra details for the tracker editor)."""
     out = []
     counts = j.index.counts() if retired else {}
     for t in (j.trackers if retired else j.trackers.active()):
@@ -143,6 +153,8 @@ def tracker_payload(j: Journal, retired: bool = False) -> list[dict[str, Any]]:
 
 
 def save_day(j: Journal, d: dt.date, data: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Save a day from the page: check nobody else changed the file, apply the values, rebuild
+    the note, save it."""
     path = j.path_for(d)
     exists = path.exists()
     if exists and not data.get("force") and data.get("mtime") is not None:
@@ -184,17 +196,21 @@ def save_day(j: Journal, d: dt.date, data: dict[str, Any]) -> tuple[int, dict[st
         current = split_todo_section(entry.body)
         heading = current.heading or split_todo_section(j.new_body(d)).heading
         todos = [t for t in (data.get("todos") or []) if isinstance(t, dict)]
-        body = join_todo_section(body, heading, todos, current.other)
+        body = join_todo_section(body, heading, todos, current.other, style=j.done_style)
     changed_body = body is not None and body != entry.body
     if changed_body:
         entry.body = body
 
-    template = split_todo_section(j.new_body(d)).writing.strip()
-    has_content = (split_todo_section(entry.body).writing.strip() not in ("", template)) \
-        or bool(split_todo_section(entry.body).items) or any(k != "date" for k in entry.meta)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    # A new day is only saved once it has something of yours in it: writing
+    # beyond the template, a todo, or a value. (What the template itself adds,
+    # like its title or its properties, doesn't count.)
+    fresh = j.new_entry(d)
+    now = split_todo_section(entry.body)
+    has_content = (now.writing.strip() not in ("", split_todo_section(fresh.body).writing.strip())
+                   or bool(now.items)
+                   or any(k != "date" and fresh.meta.get(k) != v for k, v in entry.meta.items()))
     if (changed_values or changed_body) and (exists or has_content):
-        j.save(entry)
+        j.save(entry)       # this also makes the year and month folders, if needed
     payload = day_payload(j, d)
     payload["errors"] = errors
     return HTTPStatus.OK, payload
@@ -220,6 +236,7 @@ def calendar(j: Journal) -> dict[str, Any]:
 
 
 def theme_css(j: Journal) -> str:
+    """The colour theme as CSS variables (with a dark version if following the desktop)."""
     s = j.settings
     themes = j.themes()
     if s.get("follow_system"):
@@ -233,14 +250,17 @@ def theme_css(j: Journal) -> str:
 # ---- request handling -----------------------------------------------------------
 
 class Handler(BaseHTTPRequestHandler):
+    """Answers one request from the page: a file, a theme, or an /api/ question."""
     server: StationServer
     server_version = "Station"
 
     def log_message(self, fmt, *args):  # keep the terminal quiet
+        """Normally Python prints every request; Station keeps the terminal quiet instead."""
         pass
 
     # helpers
     def _send(self, status: int, body: bytes, ctype: str, extra: dict[str, str] | None = None):
+        """Send an answer: a status, its type, and its contents."""
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -253,19 +273,26 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _json(self, status: int, data: Any):
+        """Send an answer as JSON (data the page's script can read)."""
         self._send(status, json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8")
 
     def _error(self, status: int, message: str):
+        """Send an error, with a message the page can show."""
         self._json(status, {"error": message})
 
     def _host_ok(self) -> bool:
+        """True if the request was addressed to this server (a guard against tricks by other web
+        pages)."""
         port = self.server.server_address[1]
         return self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}")
 
     def _token_ok(self) -> bool:
+        """True if the request carries the secret token from the page (so other web pages can't
+        use the API)."""
         return secrets.compare_digest(self.headers.get("X-Station-Token", ""), self.server.token)
 
     def _body(self) -> dict[str, Any]:
+        """Read the JSON the page sent with its request."""
         n = int(self.headers.get("Content-Length") or 0)
         if n > 10_000_000:
             raise ValueError("request too large")
@@ -276,6 +303,8 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def _range(self) -> tuple[dt.date, dt.date]:
+        """The start and end dates the page asked for (?start=…&end=…), defaulting to this
+        month."""
         from urllib.parse import parse_qs
         q = parse_qs(urlparse(self.path).query)
         today = dt.date.today()
@@ -289,21 +318,27 @@ class Handler(BaseHTTPRequestHandler):
 
     @staticmethod
     def _date(s: str) -> dt.date:
+        """A date from the address, like /api/day/2026-12-25 ('today' works too)."""
         if s == "today":
             return dt.date.today()
         return dt.date.fromisoformat(s)
 
     # routing
     def do_GET(self):
+        """Python calls this for requests that read something."""
         self._route("GET")
 
     def do_PUT(self):
+        """Python calls this for requests that change something."""
         self._route("PUT")
 
     def do_POST(self):
+        """Python calls this for requests that send something new (such as a file)."""
         self._route("POST")
 
     def _route(self, method: str):
+        """Decide what a request is for and answer it, turning any problem into a clear error
+        message."""
         if not self._host_ok():
             return self._error(HTTPStatus.FORBIDDEN, "wrong host")
         path = urlparse(self.path).path  # the query string is read by _range
@@ -331,12 +366,29 @@ class Handler(BaseHTTPRequestHandler):
                 with self.server.lock:
                     return self._api(method, path[len("/api/"):])
             return self._error(HTTPStatus.NOT_FOUND, "not found")
-        except (ValueError, json.JSONDecodeError) as e:
-            return self._error(HTTPStatus.BAD_REQUEST, str(e))
+        # The most specific kinds of problem come first: tracker and entry
+        # problems are also ValueErrors, so they must be caught before those.
         except (TrackerError, EntryError) as e:
             return self._error(HTTPStatus.UNPROCESSABLE_ENTITY, str(e))
+        except (ValueError, json.JSONDecodeError) as e:
+            return self._error(HTTPStatus.BAD_REQUEST, str(e))
+        except OSError as e:
+            # A file couldn't be read or written: permissions, a full disk, a missing folder.
+            self._report(e)
+            return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"a file couldn't be read or written ({e.strerror or e})")
+        except Exception as e:  # anything unexpected: say so, rather than leaving the page with no answer
+            self._report(e)
+            return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"something went wrong: {e}")
+
+    def _report(self, e: Exception) -> None:
+        """Print the full details of an unexpected problem in the terminal, for diagnosing it."""
+        import sys
+        import traceback
+        print(f"Station: problem answering {self.command} {self.path.split('?')[0]}:", file=sys.stderr)
+        traceback.print_exception(e, file=sys.stderr)
 
     def _attachment_file(self):
+        """Send an attached file (for thumbnails), if it's inside the journal or vault."""
         from urllib.parse import parse_qs
         q = parse_qs(urlparse(self.path).query)
         if not secrets.compare_digest((q.get("t") or [""])[0], self.server.token):
@@ -353,6 +405,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, p.read_bytes(), ctype, extra)
 
     def _static(self, rel: str):
+        """Send one of the page's own files (scripts, styles, fonts) from station/web."""
         target = (WEB / rel).resolve()
         if WEB.resolve() not in target.parents or not target.is_file():
             return self._error(HTTPStatus.NOT_FOUND, "not found")
@@ -364,6 +417,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, target.read_bytes(), ctype)
 
     def _api(self, method: str, route: str):
+        """Answer the page's /api/ requests; each 'if' below is one of them."""
         j = self.server.journal
         parts = route.strip("/").split("/")
         if method == "GET" and parts == ["bootstrap"]:
@@ -455,6 +509,8 @@ class Handler(BaseHTTPRequestHandler):
             if n > MAX_UPLOAD:
                 raise ValueError("that file is larger than 1 GB")
             def chunks(left=n):
+                """Read an uploaded file a megabyte at a time, so big files don't fill the
+                memory."""
                 while left > 0:
                     b = self.rfile.read(min(left, 1 << 20))
                     if not b:
@@ -491,6 +547,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError(f"unknown setting {k}")
                 if k == "writing_font" and v not in FONTS:
                     raise ValueError("writing_font must be mono, serif or sans")
+                if k == "done_style" and v not in ("plain", "tasks", "dataview"):
+                    raise ValueError("done_style must be plain, tasks or dataview")
                 if k in ("dashboard_todos", "dashboard_recent"):
                     if not isinstance(v, int) or not 0 <= v <= 50:
                         raise ValueError("choose a number from 0 to 50")
@@ -525,6 +583,7 @@ def local_target(url: str) -> Path | None:
 
 
 def _xdg_open(target: str) -> None:
+    """Open a file, folder or link with the desktop's usual program for it."""
     if shutil.which("xdg-open"):
         subprocess.Popen(["xdg-open", target], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True)
@@ -539,6 +598,8 @@ CLIPBOARD_WRITE = [["wl-copy"], ["xclip", "-selection", "clipboard"], ["xsel", "
 
 
 def clipboard_read() -> str | None:
+    """The desktop clipboard's text, using wl-paste (or xclip / xsel), or None if none is
+    installed."""
     for cmd in CLIPBOARD_READ:
         if shutil.which(cmd[0]):
             try:
@@ -551,6 +612,7 @@ def clipboard_read() -> str | None:
 
 
 def clipboard_write(text: str) -> bool:
+    """Put text on the desktop clipboard; False if no clipboard tool is installed."""
     for cmd in CLIPBOARD_WRITE:
         if shutil.which(cmd[0]):
             try:
@@ -595,5 +657,6 @@ def open_link(url: str, extra_schemes=()) -> dict[str, Any]:
 
 
 def make_server(journal: Journal, port: int = 0) -> StationServer:
+    """Bring the index up to date, then make the server."""
     journal.sync()
     return StationServer(journal, port)

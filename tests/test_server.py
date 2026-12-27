@@ -115,7 +115,7 @@ class ServerTests(unittest.TestCase):
         s, day = self.req("GET", f"/api/day/{future}")
         self.assertTrue(day["future"])
         s, res = self.req("PUT", f"/api/day/{future}", {"body": "Not yet", "mtime": None, "values": {"mood": 5}})
-        self.assertEqual(s, 400)
+        self.assertEqual(s, 422)
         self.assertIn("hasn't happened yet", res["error"])
         self.assertFalse(self.j.path_for(dt.date.fromisoformat(future)).exists())
         # A note already there (made in another program) can still be edited.
@@ -134,17 +134,28 @@ class ServerTests(unittest.TestCase):
             "todos": [{"text": "Call Sam #home #high", "done": False}, {"text": "Rake leaves", "done": True}]})
         text = path.read_text()
         today = dt.date.today().isoformat()
-        self.assertTrue(text.endswith(f"A quiet day.\n\n# Todo\n- [ ] Call Sam #home #high\n- [x] Rake leaves ✅ {today}\n"), text)
+        self.assertTrue(text.endswith(f"A quiet day.\n\n# Todo\n- [ ] Call Sam #home #high\n- [x] Rake leaves (done {today})\n"), text)
         self.assertEqual(day["body"], "# 20261225\n\nA quiet day.")
         self.assertEqual([t["text"] for t in day["day_todos"]], ["Call Sam #home #high", "Rake leaves"])
         self.assertEqual(day["words"], 3)                         # todos aren't writing
         # Editing the writing alone leaves the todos as they were.
         s, day = self.req("PUT", f"/api/day/{D}", {"body": "# 20261225\n\nA quiet day. More.", "mtime": day["mtime"], "values": {},
                                                    "todos": day["day_todos"]})
-        self.assertIn(f"- [x] Rake leaves ✅ {today}", path.read_text())
+        self.assertIn(f"- [x] Rake leaves (done {today})", path.read_text())
         # Removing every todo removes the section.
         self.req("PUT", f"/api/day/{D}", {"body": day["body"], "mtime": day["mtime"], "values": {}, "todos": []})
         self.assertNotIn("# Todo", path.read_text())
+
+    def test_untouched_template_with_properties_isnt_saved(self):
+        tpl = self.j.root / "templates" / "daily.md"
+        tpl.write_text("---\ntags:\n- daily\n---\n# {{date:YYYYMMDD}}\n\n{{cursor}}")
+        s, day = self.req("GET", f"/api/day/{D}")
+        self.req("PUT", f"/api/day/{D}", {"body": day["body"], "mtime": None, "values": {}, "todos": []})
+        p = self.j.path_for(dt.date.fromisoformat(D))
+        self.assertFalse(p.exists())
+        self.assertFalse(p.parent.exists())                       # and no empty folder left behind
+        self.req("PUT", f"/api/day/{D}", {"body": day["body"] + "Something.", "mtime": None, "values": {}, "todos": []})
+        self.assertIn("tags:\n- daily", p.read_text())
 
     def test_empty_day_creates_no_file(self):
         s, saved = self.req("PUT", f"/api/day/{D}", {"body": "", "mtime": None, "values": {"mood": None}})
@@ -211,6 +222,19 @@ class ServerTests(unittest.TestCase):
         finally:
             srvmod.subprocess.Popen, srvmod.shutil.which = real_popen, real_which
         self.assertEqual(calls, [str(pdf), str(pdf), str(base / "My Docs"), str(base), str(base)])
+
+    def test_unexpected_problems_get_an_answer(self):
+        import contextlib, io
+        from station import server as srv
+        real = srv.day_payload
+        srv.day_payload = lambda j, d: (_ for _ in ()).throw(RuntimeError("boom"))
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                s, res = self.req("GET", f"/api/day/{D}")
+        finally:
+            srv.day_payload = real
+        self.assertEqual(s, 500)
+        self.assertIn("something went wrong: boom", res["error"])
 
     def test_settings_and_theme_css(self):
         s, res = self.req("PUT", "/api/settings", {"theme": "meadow", "writing_font": "serif"})
