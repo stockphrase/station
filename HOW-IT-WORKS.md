@@ -58,6 +58,7 @@ station/
   dashboard.py     the numbers for the dashboard, a tracker's full view, and the Todos page
   search.py        searching notes and todos
   attachments.py   copying files in, and finding them again
+  notes.py         the vault's notes, for [[links]]: searching them and opening one in Obsidian
   spelling.py      spellcheck, from the system's dictionaries
   themes.py        colour themes
   importers.py     bringing in a jrnl journal
@@ -123,6 +124,7 @@ All of these are in `Handler._api` in `server.py`:
 | `PUT settings` | change a setting |
 | `GET spell`, `GET spell/suggest`, `POST spell/add` | spellcheck |
 | `POST attach/DATE`, `POST attach-path`, `POST attachments/info` | attachments |
+| `GET notes?q=…` | the vault's notes matching what's typed after `[[` |
 | `POST open` | open a link or file with the desktop's program |
 | `GET clipboard`, `PUT clipboard` | the desktop clipboard |
 

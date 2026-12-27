@@ -30,6 +30,7 @@ from .dashboard import dashboard, todo_report, tracker_detail
 from .search import search
 from .entries import Entry, EntryError
 from .journal import Journal
+from .notes import find_note, obsidian_uri, search_notes
 from .trackers import TrackerError
 
 WEB = Path(__file__).parent / "web"
@@ -538,13 +539,23 @@ class Handler(BaseHTTPRequestHandler):
             refs = [str(r) for r in (self._body().get("refs") or [])][:500]
             return self._json(200, {"items": [a.info(r) for r in refs],
                                     "links": {r: a.link_text(r) for r in refs}})
+        if parts == ["notes"] and method == "GET":
+            from urllib.parse import parse_qs
+            q = (parse_qs(urlparse(self.path).query).get("q") or [""])[0][:100]
+            return self._json(200, {"notes": search_notes(j, q)})
         if parts == ["open"] and method == "POST":
             url = str(self._body().get("url", ""))
             if url.startswith("[[") or url.startswith("![["):
-                target = Attachments(j).resolve(url)
-                if target is None or not target.exists():
-                    raise ValueError("that linked file can't be found")
-                url = str(target)
+                note = find_note(j, url)
+                if note is not None:                       # a note: Obsidian opens it
+                    url = obsidian_uri(j, note)
+                    if url is None:
+                        raise ValueError("Station can't find an Obsidian vault for your entries")
+                else:
+                    target = Attachments(j).resolve(url)
+                    if target is None or not target.exists():
+                        raise ValueError("that link doesn't match a note or file in your vault")
+                    url = str(target)
             result = self.server.opener(url, j.settings.get("link_schemes") or [])
             return self._json(200, {"ok": True, **(result or {})})
         if parts == ["settings"] and method == "PUT":

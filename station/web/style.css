@@ -537,6 +537,10 @@ a.mc:hover, a.mc:focus-visible { outline: 2px solid var(--text); outline-offset:
 .spell-item { display: flex; justify-content: space-between; gap: 18px; align-items: baseline; }
 .spell-item:disabled { color: var(--muted); opacity: 0.55; cursor: default; background: transparent; }
 .ctx-key { font-size: 11px; color: var(--muted); }
+.note-picker { width: 280px; max-height: 260px; overflow-y: auto; }
+.note-picker .spell-item { min-width: 0; }
+.note-picker .spell-item span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-picker .spell-item.active { background: var(--empty); }
 
 /* ---- the day's todos in the panel ---- */
 .panel-todos { margin-bottom: 8px; }

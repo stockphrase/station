@@ -915,6 +915,7 @@ async function start() {
   editor = createEditor($("#body"), {
     onOpenLink: openLink,
     onSearch: (q) => goSearch(q),
+    onNotes: async (text) => (await api("GET", "notes?q=" + encodeURIComponent(text))).data.notes,
     onStatus: (msg) => setStatus(msg),
     onSuggest: async (word) => {
       try { return (await api("GET", "spell/suggest?w=" + encodeURIComponent(word))).data.suggestions; }

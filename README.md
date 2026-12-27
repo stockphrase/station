@@ -238,6 +238,17 @@ makes the file and Obsidian won't add the template to it.
 Station's own files (`trackers.yaml`, `settings.yaml` and `themes/`) stay in
 the journal folder, outside the vault.
 
+### Linking to other notes
+
+When your entries are in a vault, type `[[` in the writing area and a list of
+the vault's notes appears under the cursor. Keep typing to narrow it; Up and
+Down choose, Enter or Tab links the note, and Esc closes the list. The link is
+the note's name, as in Obsidian, or its folder and name if two notes share a
+name. Ctrl+click a `[[link]]` to open that note in Obsidian. Your daily
+entries aren't offered in the list (there would be too many), unless you start
+by typing a number; links to them still work. Station only needs Obsidian
+installed and the vault known to it, as for any `obsidian://` link.
+
 ### Todos in the panel
 
 Each day's todos are at the end of the tracker panel, after your trackers. Type one in the box and

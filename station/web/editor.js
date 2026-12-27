@@ -163,7 +163,7 @@ CodeMirror.defineMode("station-md", () => ({
 
 // ---- the editor -----------------------------------------------------------------
 
-function createEditor(textarea, { onChange, onSaveKey, onPrevDay, onNextDay, onOpenLink, onStatus, onSuggest, onAddWord, onSearch }) {
+function createEditor(textarea, { onChange, onSaveKey, onPrevDay, onNextDay, onOpenLink, onStatus, onSuggest, onAddWord, onSearch, onNotes }) {
   const cm = CodeMirror.fromTextArea(textarea, {
     mode: "station-md",
     lineWrapping: true,
@@ -193,6 +193,8 @@ function createEditor(textarea, { onChange, onSaveKey, onPrevDay, onNextDay, onO
     if (!ed.loading) onChange();
   });
   cm.on("cursorActivity", () => schedulePreview(ed, false));
+  // Typing [[ offers the vault's notes to link to.
+  if (onNotes) attachNotePicker(cm, onNotes);
   // A #tag or @mention works like a link: click it to see every entry with it.
   // On the line being edited it's ordinary text, so it can be changed.
   cm.on("mousedown", (_cm, e) => {
@@ -262,6 +264,88 @@ function createEditor(textarea, { onChange, onSaveKey, onPrevDay, onNextDay, onO
   ed.focus = () => cm.focus();
   ed.refresh = () => { cm.refresh(); refreshPreview(ed, true); };
   return ed;
+}
+
+// ---- [[ links to other notes ------------------------------------------------------------
+
+// Typing [[ (or ![[) opens a list of the vault's notes under the cursor, narrowed as you type.
+// Up and Down choose, Enter or Tab links the note, Esc closes. The list is fetched with
+// onNotes(text) and each note has a "link": what goes between the brackets.
+function attachNotePicker(cm, onNotes) {
+  let box = null, items = [], active = 0, start = null, asked = 0;
+  const OPEN = /\[\[([^\]\n|#]*)$/;
+
+  const keys = {
+    Up: () => move(-1), Down: () => move(1),
+    Enter: () => choose(active), Tab: () => choose(active),
+    Esc: () => close(),
+  };
+
+  function close() {
+    if (!box) return;
+    box.remove();
+    box = null;
+    start = null;
+    cm.removeKeyMap(keys);
+  }
+
+  function move(step) {
+    if (!items.length) return CodeMirror.Pass;
+    active = (active + step + items.length) % items.length;
+    draw();
+  }
+
+  // Replace what was typed after [[ with the chosen note's link, and finish the brackets.
+  function choose(i) {
+    const note = items[i];
+    if (!note) return CodeMirror.Pass;
+    const cur = cm.getCursor();
+    let end = cur;
+    if (cm.getRange(cur, { line: cur.line, ch: cur.ch + 2 }) === "]]") end = { line: cur.line, ch: cur.ch + 2 };
+    cm.replaceRange(note.link + "]]", start, end);
+    close();
+    cm.focus();
+  }
+
+  function draw() {
+    if (!box) {
+      box = h("div", { class: "spell-menu note-picker", role: "listbox", "aria-label": "Notes to link to" });
+      box.addEventListener("mousedown", (e) => e.preventDefault());   // keep the cursor in the text
+      document.body.append(box);
+      cm.addKeyMap(keys);
+      const at = cm.cursorCoords(cm.getCursor(), "window");
+      box.style.left = Math.min(at.left, window.innerWidth - 300) + "px";
+      box.style.top = (at.bottom + 4) + "px";
+    }
+    box.replaceChildren(...(items.length ? items.map((n, i) => h("button", {
+      class: "spell-item" + (i === active ? " active" : ""), type: "button", role: "option",
+      "aria-selected": String(i === active), title: n.path,
+      onclick: () => choose(i),
+    }, h("span", {}, n.name), n.link !== n.name ? h("span", { class: "ctx-key" }, n.path) : null))
+      : [h("div", { class: "spell-none" }, "No notes match")]));
+    box.querySelector(".active")?.scrollIntoView({ block: "nearest" });
+  }
+
+  // Look at the text before the cursor: still inside an unfinished [[ ? Then show the matches.
+  async function update(opening) {
+    const cur = cm.getCursor();
+    const before = cm.getLine(cur.line).slice(0, cur.ch);
+    const m = OPEN.exec(before);
+    if (!m || (!box && !opening)) return close();
+    start = { line: cur.line, ch: cur.ch - m[1].length };
+    const mine = ++asked;
+    let found = [];
+    try { found = await onNotes(m[1]); } catch { found = []; }
+    if (mine !== asked || (!box && !opening)) return;        // a newer keystroke has taken over
+    items = found;
+    if (!box || active >= items.length) active = 0;
+    draw();
+  }
+
+  cm.on("inputRead", (_cm, change) => { if (change.origin === "+input") update(true); });
+  cm.on("cursorActivity", () => { if (box) update(false); });
+  cm.on("blur", () => close());
+  cm.on("change", (_cm, change) => { if (box && change.origin === "+delete") update(false); });
 }
 
 // The #tag or @mention at a position in a line, if there is one.
