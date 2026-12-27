@@ -247,6 +247,10 @@ class Index:
             args.append(f"%,{tag.lower().lstrip('#')},%")
         return list(self.db.execute(q + " ORDER BY date, line", args))
 
+    def todo_at(self, d: dt.date, line: int) -> sqlite3.Row | None:
+        """The todo the index last read on a line of a day's note, or None."""
+        return self.db.execute("SELECT * FROM todos WHERE date=? AND line=?", (d.isoformat(), line)).fetchone()
+
     def recent(self, limit: int = 5, until: dt.date | None = None) -> list[sqlite3.Row]:
         """The latest entries, up to today (notes for days still to come aren't recent)."""
         until = until or dt.date.today()

@@ -4,7 +4,8 @@ import unittest
 from pathlib import Path
 
 from station.dashboard import todo_report
-from station.entries import Entry, count_words, parse_todos
+from station.entries import (Entry, EntryError, count_words, parse_todo_text, parse_todos,
+                             with_priority)
 from station.journal import Journal
 
 D = dt.date(2026, 12, 14)   # a Monday
@@ -91,6 +92,39 @@ class TodoTests(unittest.TestCase):
         rake = next(t for t in self.j.todos(done=None) if t["title"] == "Rake leaves")
         self.j.set_todo_priority(rake["id"], 1)
         self.assertIn("- [x] Rake leaves #garden #low (done 2026-12-16)", self.j.entry(D).body)
+
+    def test_one_parser_for_todo_text(self):
+        p = parse_todo_text("Pay plumber #Home #high (done 2026-12-16)", ["high", "medium", "low"])
+        self.assertEqual((p.title, p.tags, p.priority, p.done_on),
+                         ("Pay plumber", ["home", "high"], 3, "2026-12-16"))
+        self.assertEqual(parse_todo_text("Order bulbs ⏬").priority, 1)       # Tasks symbol, no tags needed
+        self.assertEqual(parse_todo_text("Party \U0001F389 #fun").title, "Party \U0001F389")   # other emoji stay
+        self.assertEqual(parse_todo_text("Call Sam").priority, 0)
+
+    def test_with_priority(self):
+        names = ["high", "medium", "low"]
+        self.assertEqual(with_priority("Plant #garden", 2, names), "Plant #garden #medium")
+        self.assertEqual(with_priority("Plant #garden #low", 3, names), "Plant #garden #high")
+        self.assertEqual(with_priority("Plant #high", 0, names), "Plant")
+        self.assertEqual(with_priority("Rake #garden (done 2026-12-16)", 1, names, "tasks"),
+                         "Rake #garden #low \u2705 2026-12-16")
+
+    def test_edit_todo_checks_the_text_first(self):
+        tid = next(t["id"] for t in self.j.todos() if t["title"] == "Plant garlic")
+        self.j.edit_todo(tid, lambda text, done: (text + " soon", done), expect_text="Plant garlic #garden")
+        self.assertIn("- [ ] Plant garlic #garden soon", self.j.entry(D).body)
+        # The caller saw the old text, so the edit is refused rather than landing on a changed line.
+        with self.assertRaises(EntryError):
+            self.j.edit_todo(tid, lambda text, done: (text, True), expect_text="Plant garlic #garden")
+        self.assertIn("- [ ] Plant garlic #garden soon", self.j.entry(D).body)
+
+    def test_priority_change_refuses_a_line_edited_elsewhere(self):
+        tid = next(t["id"] for t in self.j.todos() if t["title"] == "Call Sam")
+        path = self.j.path_for(D)
+        path.write_text(path.read_text().replace("Call Sam", "Call Pat"))   # changed in Obsidian; index not synced
+        with self.assertRaises(EntryError):
+            self.j.set_todo_priority(tid, 3)
+        self.assertNotIn("#high", path.read_text())
 
     def test_report(self):
         r = todo_report(self.j, dt.date(2026, 12, 1), dt.date(2026, 12, 31), dt.date(2026, 12, 31))

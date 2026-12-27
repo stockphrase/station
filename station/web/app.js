@@ -593,6 +593,8 @@ function linkify(text) {
 const TAG_PATTERN = /(?<![\w&\/])#([A-Za-z][\w-]*)/g;
 
 // Split a todo's text into its title, its tags and its priority.
+// This is the page's copy of parse_todo_text in station/entries.py (the page needs it to
+// redraw a todo instantly while you edit). If one changes, change the other.
 function todoParts(text) {
   const tags = [...text.matchAll(TAG_PATTERN)].map((m) => m[1]);
   // The "u" flag matters: without it, these emoji are matched as halves, and
@@ -980,6 +982,7 @@ async function start() {
   });
   document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
   window.addEventListener("blur", () => flush());
+  window.addEventListener("focus", () => refreshIfChangedElsewhere());
 
   // A new day may begin while the app is open.
   setInterval(async () => {
@@ -995,6 +998,23 @@ async function start() {
 
   loadSpelling();
   await route();
+}
+
+// When the window comes back into focus, show the day again if its note was changed by
+// another program (Obsidian, or a "station" command in the terminal) while you were away.
+// Nothing is reloaded while you have unsaved changes or a todo open for editing, so
+// what you're typing is never replaced.
+let checkingElsewhere = false;
+async function refreshIfChangedElsewhere() {
+  if (checkingElsewhere || state.view !== "journal" || !state.date) return;
+  if (state.version !== state.savedVersion || state.saving || state.editTodo !== null) return;
+  checkingElsewhere = true;
+  try {
+    const { data } = await api("GET", "day/" + state.date);
+    const clean = state.version === state.savedVersion && !state.saving && state.editTodo === null;
+    if (clean && data.mtime !== state.mtime && (data.mtime || state.mtime)) await showDay(state.date);
+  } catch { /* the next focus tries again */ }
+  finally { checkingElsewhere = false; }
 }
 
 // The window calls this just before it closes, so nothing typed is lost.

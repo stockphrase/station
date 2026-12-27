@@ -407,15 +407,15 @@ document.addEventListener("click", (e) => {
   goSearch(el.getAttribute("data-tag"));
 }, true);
 
-// ---- the newest todos, above recent entries ------------------------------------
+// ---- the open todos (highest priority, then longest waiting), above recent entries ------------------------------------
 
 function renderTodoPeek(d) {
   if (!d.todo_peek.length && !d.open_todos) return null;
   const more = d.open_todos - d.todo_peek.length;
-  return h("section", { class: "card peek", "aria-label": "Newest todos" },
+  return h("section", { class: "card peek", "aria-label": "Open todos" },
     h("div", { class: "peek-head" },
       h("h2", { class: "card-title" }, "Todos"),
-      h("a", { class: "peek-all", href: "#/todos" }, more > 0 ? `All ${d.open_todos}` : "Todos page")),
+      h("a", { class: "peek-all", href: "#/todos" }, more > 0 ? `${more} more` : "Todos page")),
     d.todo_peek.length ? h("ul", { class: "todo-list" }, ...d.todo_peek.map((t) =>
       todoItem(t, { onToggle: (checked, box) => tickTodo(t, box) })))
       : null);

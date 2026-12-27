@@ -476,20 +476,17 @@ class Journal:
 
     def todos(self, *, tag: str | None = None, done: bool | None = False) -> list[dict[str, Any]]:
         """Todos from every note, with their title, tags, done date and priority worked out."""
-        from .entries import DONE_RE, PRIORITY_SYMBOL_RE, TAG_RE, todo_priority
-        import re
+        from .entries import parse_todo_text
         out = []
         ptags = self.priority_tags
         for r in self.index.todos(done=done, tag=tag):
-            all_tags = [t for t in r["tags"].strip(",").split(",") if t]
-            tags = [t for t in all_tags if t not in ptags]   # categories only
+            p = parse_todo_text(r["text"], ptags)
             written = dt.date.fromisoformat(r["date"])
             done_on = dt.date.fromisoformat(r["done_on"]) if r["done_on"] else (written if r["done"] else None)
-            title = re.sub(r"\s{2,}", " ", TAG_RE.sub("", PRIORITY_SYMBOL_RE.sub(" ", DONE_RE.sub(" ", r["text"])))).strip()
             out.append({"id": f"{r['date']}:{r['line']}", "date": written,
-                        "line": r["line"], "text": r["text"], "title": title, "done": bool(r["done"]),
-                        "tags": tags, "done_on": done_on, "dated": bool(r["done_on"]),
-                        "priority": todo_priority(r["text"], all_tags, ptags)})
+                        "line": r["line"], "text": r["text"], "title": p.title, "done": bool(r["done"]),
+                        "tags": [t for t in p.tags if t not in ptags],   # categories only
+                        "done_on": done_on, "dated": bool(r["done_on"]), "priority": p.priority})
         return out
 
     def todos_by_tag(self) -> dict[str, list[dict[str, Any]]]:
@@ -500,38 +497,15 @@ class Journal:
                 groups.setdefault(tag, []).append(t)
         return dict(sorted(groups.items(), key=lambda kv: (kv[0] == "untagged", kv[0])))
 
-    def set_todo_priority(self, todo_id: str, level: int) -> None:
-        """Give a todo a priority (3 high, 2 medium, 1 low, 0 none) by rewriting its tag."""
-        from .entries import PRIORITY_SYMBOL_RE, TODO_RE, DONE_RE
-        import re
-        ptags = self.priority_tags
-        if not 0 <= level <= len(ptags):
-            raise EntryError("that priority isn't one of the priority tags")
-        day, line = todo_id.rsplit(":", 1)
-        d, ln = dt.date.fromisoformat(day), int(line)
-        entry = self.entry(d)
-        lines = entry.body.split("\n") if entry else []
-        m = TODO_RE.match(lines[ln]) if 0 <= ln < len(lines) else None
-        if not m:
-            raise EntryError(f"there's no todo at {todo_id}; reload and try again")
-        text = m.group("text")
-        done = DONE_RE.search(text)
-        text = DONE_RE.sub(" ", text)
-        for name in ptags:
-            text = re.sub(rf"(?<![\w&/])#{re.escape(name)}(?![\w-])", " ", text, flags=re.I)
-        text = PRIORITY_SYMBOL_RE.sub(" ", text)
-        text = re.sub(r"\s{2,}", " ", text).strip()
-        if level:
-            text += f" #{ptags[3 - level]}"
-        if done:
-            from .entries import done_date, done_marker
-            text += " " + done_marker(done_date(done), self.done_style)
-        lines[ln] = f"{m.group('indent')}{m.group('bullet')} [{m.group('mark')}] {text}"
-        entry.body = "\n".join(lines)
-        self.save(entry)
+    def edit_todo(self, todo_id: str, change, expect_text: str | None = None) -> None:
+        """Change one todo wherever it is, safely. Every todo change goes through here.
 
-    def set_todo(self, todo_id: str, done: bool) -> None:
-        """Tick a todo from the global list; the change goes back to its own day."""
+        ``change(text, done)`` gets the todo's text (without its checkbox) and whether it's
+        ticked, and returns the new text and ticked state. Station first checks that the line
+        is still the todo the caller saw (``expect_text``, or else what the index last read),
+        so a note edited elsewhere in the meantime is never changed on the wrong line.
+        """
+        from .entries import TODO_RE
         try:
             day, line = todo_id.rsplit(":", 1)
             d, ln = dt.date.fromisoformat(day), int(line)
@@ -540,10 +514,40 @@ class Journal:
         entry = self.entry(d)
         if entry is None:
             raise EntryError(f"no entry for {d}")
-        row = next((r for r in self.index.todos(done=None) if r["date"] == day and r["line"] == ln), None)
-        entry.set_todo(ln, done, expect_text=row["text"] if row else None, on=dt.date.today(),
-                       style=self.done_style)
+        lines = entry.body.split("\n")
+        m = TODO_RE.match(lines[ln]) if 0 <= ln < len(lines) else None
+        if not m:
+            raise EntryError(f"there's no todo at {todo_id}; reload and try again")
+        if expect_text is None:
+            row = self.index.todo_at(d, ln)
+            expect_text = row["text"] if row else None
+        if expect_text is not None and m.group("text") != expect_text:
+            raise EntryError(f"{d}: the todo on line {ln} has changed; reload and try again")
+        text, done = change(m.group("text"), m.group("mark") in "xX")
+        lines[ln] = f"{m.group('indent')}{m.group('bullet')} [{'x' if done else ' '}] {text}"
+        entry.body = "\n".join(lines)
         self.save(entry)
+
+    def set_todo_priority(self, todo_id: str, level: int, expect_text: str | None = None) -> None:
+        """Give a todo a priority (3 high, 2 medium, 1 low, 0 none) by rewriting its tag."""
+        from .entries import with_priority
+        ptags = self.priority_tags
+        if not 0 <= level <= len(ptags):
+            raise EntryError("that priority isn't one of the priority tags")
+        self.edit_todo(todo_id, lambda text, done: (with_priority(text, level, ptags, self.done_style), done),
+                       expect_text)
+
+    def set_todo(self, todo_id: str, done: bool, expect_text: str | None = None) -> None:
+        """Tick or untick a todo from anywhere; the change goes back to its own day. Ticking adds
+        the day it was done, like "(done 2026-12-26)"; unticking takes it away."""
+        from .entries import DONE_RE, done_marker
+
+        def change(text: str, _was_done: bool) -> tuple[str, bool]:
+            text = DONE_RE.sub(" ", text).rstrip()
+            if done:
+                text += " " + done_marker(dt.date.today().isoformat(), self.done_style)
+            return text, done
+        self.edit_todo(todo_id, change, expect_text)
 
     # ---- squares, streaks and stats ----------------------------------------
 

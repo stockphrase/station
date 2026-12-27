@@ -19,7 +19,7 @@ import subprocess
 import threading
 import time
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -39,9 +39,13 @@ MAX_UPLOAD = 1 << 30   # 1 GB
 FONTS = {"mono", "serif", "sans"}
 
 
-class StationServer(HTTPServer):
-    """The local web server the app window talks to. Only this computer can reach it."""
+class StationServer(ThreadingHTTPServer):
+    """The local web server the app window talks to. Only this computer can reach it.
+
+    Each request runs in its own thread, so a slow one (a big upload, the desktop clipboard)
+    can't freeze the window. Requests that use the journal still take turns, using ``lock``."""
     allow_reuse_address = True
+    daemon_threads = True
 
     def __init__(self, journal: Journal, port: int = 0):
         """Start listening on 127.0.0.1, and make the secret token the page must send."""
@@ -362,6 +366,8 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/"):
                 if not self._token_ok():
                     return self._error(HTTPStatus.FORBIDDEN, "missing token")
+                if path == "/api/clipboard":      # only talks to the desktop, never the journal
+                    return self._api(method, path[len("/api/"):])
                 with self.server.lock:
                     return self._api(method, path[len("/api/"):])
             return self._error(HTTPStatus.NOT_FOUND, "not found")
@@ -491,11 +497,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, todo_report(j, start, end))
         if parts == ["todo", "priority"] and method == "PUT":
             data = self._body()
-            j.set_todo_priority(str(data.get("id", "")), int(data.get("level", 0)))
+            j.set_todo_priority(str(data.get("id", "")), int(data.get("level", 0)),
+                                data.get("text") if isinstance(data.get("text"), str) else None)
             return self._json(200, {"ok": True})
         if parts == ["todo"] and method == "PUT":
             data = self._body()
-            j.set_todo(str(data.get("id", "")), bool(data.get("done", True)))
+            j.set_todo(str(data.get("id", "")), bool(data.get("done", True)),
+                       data.get("text") if isinstance(data.get("text"), str) else None)
             return self._json(200, {"ok": True})
         if parts[0] == "attach" and len(parts) == 2 and method == "POST":
             from urllib.parse import unquote

@@ -35,6 +35,10 @@ whenever they change (`index.py`), and it's safe to delete.
 like "give me December 26", and sends changes back, like "save this writing
 and these values". These requests are the *API*; they're all in `server.py`.
 
+**Requests don't block each other.** The server runs each request in its own
+thread (a slow upload can't freeze the window). Requests that use the journal
+still take turns, using a lock; the clipboard ones don't need it.
+
 ## Where things are
 
 ```
@@ -112,7 +116,7 @@ All of these are in `Handler._api` in `server.py`:
 | `GET dashboard?start=…&end=…` | the dashboard for a range |
 | `GET tracker/ID?start=…&end=…` | one tracker's full view |
 | `GET todos?start=…&end=…` | the Todos page |
-| `PUT todo`, `PUT todo/priority` | tick a todo, or change its priority, wherever it is |
+| `PUT todo`, `PUT todo/priority` | tick a todo, or change its priority, wherever it is (both go through `Journal.edit_todo`) |
 | `GET search?q=…` | search |
 | `GET calendar` | the Journal's list of entries |
 | `GET trackers`, `PUT trackers/save`, `PUT trackers/order` | the tracker editor |
@@ -136,6 +140,14 @@ Settings dialog in `index.html` and `openSettings()` in `app.js`.
 
 **Add a request the page can make.** Add an `if parts == [...]` block to
 `Handler._api` in `server.py`, and call it from a script with `api(...)`.
+
+**Change what a todo's text can say.** Todo text is taken apart in one place,
+`parse_todo_text` in `entries.py` (title, tags, priority, done date), and
+priority is rewritten by `with_priority` beside it. Every Python caller uses
+them. The page keeps a small copy (`todoParts`, `withPriority` in `app.js`) so a
+todo redraws instantly while you edit; change both together. Every change to a
+todo that's already in a note goes through `Journal.edit_todo`, which refuses
+to touch a line that is no longer the todo the caller saw.
 
 **Add a tracker type.** Add it to `TYPES` in `trackers.py`, then teach
 `Tracker.normalize` (how its values are checked), `Tracker.summary` (its value

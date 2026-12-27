@@ -57,7 +57,7 @@ class DashboardTests(unittest.TestCase):
         self.assertGreater(d["recent"][0]["mood_level"], 0)
         self.assertEqual(d["on_this_day"][0]["years"], 1)
         self.assertEqual(d["open_todos"], 5)
-        self.assertEqual(d["todo_peek"][0]["title"], "Task 0")   # newest first
+        self.assertEqual([t["title"] for t in d["todo_peek"]][:2], ["Task 4", "Task 3"])   # longest waiting first
 
     def test_detail(self):
         x = tracker_detail(self.j, "exercise", TODAY.replace(day=1), TODAY, TODAY)

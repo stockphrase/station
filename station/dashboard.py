@@ -248,7 +248,8 @@ def dashboard(j: Journal, today: dt.date | None = None, start: dt.date | None = 
             on_this_day.append({"date": d.isoformat(), "years": years,
                                 "excerpt": e.excerpt(200) or "No writing that day, but you logged some trackers."})
 
-    open_todos = sorted(j.todos(), key=lambda t: (t["priority"], t["date"], -t["line"]), reverse=True)
+    # Highest priority first; within a priority, the todo that has waited longest comes first.
+    open_todos = sorted(j.todos(), key=lambda t: (-t["priority"], t["date"], t["line"]))
     peek = [{"id": t["id"], "date": t["date"].isoformat(), "title": t["title"], "tags": t["tags"],
              "priority": t["priority"]}
             for t in open_todos[:_count(settings.get("dashboard_todos"), 5)]]

@@ -126,7 +126,7 @@ class Todo:
     @property
     def title(self) -> str:
         """The todo text without its tags or done date."""
-        return re.sub(r"\s{2,}", " ", TAG_RE.sub("", PRIORITY_SYMBOL_RE.sub(" ", DONE_RE.sub(" ", self.text)))).strip()
+        return parse_todo_text(self.text).title
 
 
 @dataclass
@@ -291,28 +291,6 @@ class Entry:
             text = text[:length].rsplit(" ", 1)[0].rstrip(",.;:") + "…"
         return text
 
-    def set_todo(self, line: int, done: bool, expect_text: str | None = None,
-                 on: dt.date | None = None, style: str = "plain") -> None:
-        """Tick or untick the todo on ``line`` of the body.
-
-        Ticking adds the day it was done, like "(done 2026-12-26)", written in
-        the chosen style (see DONE_RE); unticking takes it away.
-        """
-        lines = self.body.split("\n")
-        if not (0 <= line < len(lines)):
-            raise EntryError(f"{self.date}: no line {line} in this entry")
-        m = TODO_RE.match(lines[line])
-        if not m:
-            raise EntryError(f"{self.date}: line {line} is not a todo")
-        if expect_text is not None and m.group("text") != expect_text:
-            raise EntryError(f"{self.date}: the todo on line {line} has changed; reload and try again")
-        mark = "x" if done else " "
-        text = DONE_RE.sub(" ", m.group("text")).rstrip()
-        if done:
-            text += " " + done_marker((on or dt.date.today()).isoformat(), style)
-        lines[line] = f"{m.group('indent')}{m.group('bullet')} [{mark}] {text}"
-        self.body = "\n".join(lines)
-
 
 # ---- helpers -----------------------------------------------------------------
 
@@ -406,6 +384,43 @@ def todo_priority(text: str, tags: list[str], priority_tags: list[str]) -> int:
         if sym in text:
             return level
     return 0
+
+
+@dataclass
+class TodoText:
+    """What a todo's text says: its title and tags, its priority and when it was done."""
+    title: str            # the text without tags, priority symbols or a done date
+    tags: list[str]       # every #tag, lower case, priority tags included
+    priority: int         # 3 high, 2 medium, 1 low, 0 none
+    done_on: str | None   # "2026-12-26" if the text has a done date, else None
+
+
+def parse_todo_text(text: str, priority_tags: list[str] | tuple[str, ...] = ()) -> TodoText:
+    """The one place a todo's text is taken apart (everything that shows a todo uses this, so
+    they always agree)."""
+    tags = [t.lower() for t in TAG_RE.findall(text)]
+    title = re.sub(r"\s{2,}", " ", TAG_RE.sub("", PRIORITY_SYMBOL_RE.sub(" ", DONE_RE.sub(" ", text)))).strip()
+    when = DONE_RE.search(text)
+    return TodoText(title, tags, todo_priority(text, tags, list(priority_tags)),
+                    done_date(when) if when else None)
+
+
+def with_priority(text: str, level: int, priority_tags: list[str], style: str = "plain") -> str:
+    """A todo's text with its priority changed (3 high, 2 medium, 1 low, 0 none): the old
+    priority tag or symbol is taken off and the new tag put at the end, ahead of the done date,
+    which is kept."""
+    names = [t.lower() for t in priority_tags][:3]
+    done = DONE_RE.search(text)
+    text = DONE_RE.sub(" ", text)
+    for name in names:
+        text = re.sub(rf"(?<![\w&/])#{re.escape(name)}(?![\w-])", " ", text, flags=re.I)
+    text = PRIORITY_SYMBOL_RE.sub(" ", text)
+    text = re.sub(r"\s{2,}", " ", text).strip()
+    if level:
+        text += f" #{names[3 - level]}"
+    if done:
+        text += " " + done_marker(done_date(done), style)
+    return text
 
 
 def parse_todos(body: str, d: dt.date) -> list[Todo]:

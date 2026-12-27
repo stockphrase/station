@@ -43,6 +43,34 @@ class ServerTests(unittest.TestCase):
         except ValueError:
             return r.status, data
 
+    def test_a_slow_request_does_not_block_others(self):
+        from unittest import mock
+        started = threading.Event()
+
+        def slow_clipboard():
+            started.set()
+            time.sleep(1.5)
+            return "text"
+        results = {}
+        with mock.patch("station.server.clipboard_read", slow_clipboard):
+            t = threading.Thread(target=lambda: results.update(clip=self.req("GET", "/api/clipboard")))
+            t.start()
+            self.assertTrue(started.wait(3))
+            began = time.monotonic()
+            self.assertEqual(self.req("GET", "/api/bootstrap")[0], 200)       # answered while it waits
+            self.assertLess(time.monotonic() - began, 1.0)
+            t.join()
+        self.assertEqual(results["clip"][1]["text"], "text")
+
+    def test_todo_changes_refuse_a_changed_line(self):
+        self.req("PUT", f"/api/day/{D}", {"body": "", "todos": [{"text": "Plant garlic", "done": False}]})
+        self.j.sync()
+        tid = f"{D}:{self.j.todos()[0]['line']}"
+        s, r = self.req("PUT", "/api/todo/priority", {"id": tid, "level": 3, "text": "Something else"})
+        self.assertEqual(s, 422)
+        self.assertEqual(self.req("PUT", "/api/todo/priority", {"id": tid, "level": 3})[0], 200)
+        self.assertIn("#high", self.j.entry(dt.date.fromisoformat(D)).body)
+
     def test_token_and_host_are_required(self):
         self.assertEqual(self.req("GET", "/api/bootstrap", token=False)[0], 403)
         self.assertEqual(self.req("GET", "/api/bootstrap", host="evil.example")[0], 403)
