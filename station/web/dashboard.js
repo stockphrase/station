@@ -116,6 +116,7 @@ function renderDashboard() {
     h("header", { class: "dash-head" },
       h("div", {}, h("h1", {}, todayLong), facts.length ? h("p", { class: "muted" }, facts.join(" · ")) : null),
       h("a", { class: "primary-btn", href: "#/today" }, d.today_written ? "Continue today’s entry" : "Write today")),
+    d.problem_count ? renderProblems(d) : null,
     d.trackers_error ? h("div", { class: "banner", role: "alert" }, h("p", {}, d.trackers_error),
       h("a", { class: "text-btn", href: "#/trackers" }, "Open the tracker editor")) : null,
     renderRangeBar(),
@@ -342,6 +343,18 @@ function renderSide(d) {
     h("h2", { class: "card-title" }, "Recent entries"),
     recent,
     past.length ? h("div", { class: "on-this-day" }, ...past) : null);
+}
+
+// A notice listing notes with tracker values Station couldn't use (like
+// "exercise: walk", where exercise expects sessions), each linked to its day.
+function renderProblems(d) {
+  const n = d.problem_count;
+  return h("div", { class: "banner problems", role: "status" },
+    h("p", {}, `${n === 1 ? "One value" : `${n} values`} in your notes couldn’t be used, so ${n === 1 ? "it’s" : "they’re"} left out of the dashboard. Open the day to fix or remove ${n === 1 ? "it" : "them"}:`),
+    h("ul", {}, ...d.problems.map((p) => h("li", {},
+      h("a", { href: "#/day/" + p.date }, dayLabel(p.date, { weekday: "short", month: "short", day: "numeric", year: "numeric" })),
+      ` · ${p.tracker}: ${p.message}`))),
+    n > d.problems.length ? h("p", { class: "muted small" }, `… and ${n - d.problems.length} more.`) : null);
 }
 
 // ---- priorities -------------------------------------------------------------------

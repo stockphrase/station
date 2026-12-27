@@ -13,6 +13,7 @@ const TYPE_INFO = {
   scale: ["Scale", "A rating between two numbers, like mood from 1 to 10."],
   counter: ["Counter", "A tally you add to through the day, like cups of coffee."],
   choice: ["Choice", "One option from a list you set, like where you worked."],
+  text: ["Text", "One line of text each day, like a subject, a place or a word for the day."],
   list: ["List", "Any number of items each day, like books, articles or links."],
   files: ["Files", "Photos and documents attached to the day, copied into an attachments folder."],
   composite: ["Sessions", "Entries with several fields each, like exercise with its type and duration."],
@@ -475,6 +476,7 @@ function preview(d) {
     case "scale": return `${id}: ${Math.round(((d.min ?? 1) + (d.max ?? 10)) / 2)}`;
     case "counter": return `${id}: 2`;
     case "choice": return `${id}: ${(d.options || [])[0] || "option"}`;
+    case "text": return `${id}: Birthday dinner`;
     case "list": return `${id}:\n- First item\n- Second item`;
     case "files": return `${id}:\n- '[[attachments/2026/12/photo.jpg]]'`;
     case "computed": return "(counted from your writing; not saved)";

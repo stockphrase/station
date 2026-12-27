@@ -195,7 +195,6 @@ async function showDay(date) {
   if (data.trackers) state.trackers = data.trackers;   // follow any edits to trackers.yaml
   state.date = date;
   state.values = data.values || {};
-  state.extra = data.extra || {};
   state.body = data.body || "";
   state.todos = (data.day_todos || []).map((t) => ({ ...t }));
   state.editTodo = null;
@@ -332,12 +331,6 @@ function renderPanel() {
   panel.append(h("section", { class: "tr day-todos", id: "tr-todos" }));
   renderDayTodos();
   panel.append(h("a", { class: "panel-edit", href: "#/trackers" }, "Edit trackers"));
-  const extra = Object.entries(state.extra || {});
-  if (extra.length) {
-    panel.append(h("section", { class: "tr extra" },
-      h("p", { class: "tr-name" }, "Other values in this entry"),
-      ...extra.map(([k, v]) => h("div", {}, h("code", {}, k), ": ", JSON.stringify(v)))));
-  }
 }
 
 // The top line of a tracker's section: its name, its value, and a button to clear it.
@@ -442,6 +435,21 @@ const RENDER = {
         out,
         h("button", { class: "icon-btn", html: ICONS.plus, "aria-label": `One more ${t.name.toLowerCase()}`,
           onclick: () => setValue(t, (n ?? 0) + 1) })))];
+  },
+
+  // One line of text. Typing changes the value straight away (without
+  // redrawing the box, so the cursor stays put); the day saves as usual.
+  text(t, v, id) {
+    const box = h("input", { class: "text-in", type: "text", id, value: v || "", placeholder: `Add ${t.name.toLowerCase()}`,
+      "aria-label": t.name,
+      oninput: (e) => {
+        const val = e.target.value.replace(/\s+/g, " ").trim();
+        if (val) state.values[t.id] = val; else delete state.values[t.id];
+        document.getElementById("tr-" + t.id)?.classList.toggle("is-set", !!val);
+        edited();
+      },
+      onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); } });
+    return [head(t, undefined, { forId: id, clear: false }), h("div", { class: "tr-body" }, box)];
   },
 
   choice(t, v, id) {

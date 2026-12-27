@@ -415,7 +415,7 @@ class Journal:
             new = t.normalize(raw) or []
             raw = list(current or []) + new
         value = t.normalize(raw)
-        entry.set(tid, value)
+        entry.set(tid, t.compact(value))
         self.save(entry)
         return value
 
@@ -567,7 +567,7 @@ class Journal:
         """Days where the tracker shows activity (ticked, more than zero, or logged)."""
         t = self.tracker(tid)
         nums = self.index.numbers(tid, start, end)
-        if t.type in ("number", "scale", "choice"):
+        if t.type in ("number", "scale", "choice", "text"):
             return set(nums)
         return {d for d, x in nums.items() if x > 0}
 

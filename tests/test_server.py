@@ -157,6 +157,27 @@ class ServerTests(unittest.TestCase):
         self.req("PUT", f"/api/day/{D}", {"body": day["body"] + "Something.", "mtime": None, "values": {}, "todos": []})
         self.assertIn("tags:\n- daily", p.read_text())
 
+    def test_short_sessions_are_kept_short(self):
+        p = self.j.path_for(dt.date.fromisoformat(D))
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("---\nsubject: birthday\nexercise:\n- walk\n---\n\nDinner out.\n")
+        self.j.sync()
+        s, day = self.req("GET", f"/api/day/{D}")
+        self.assertEqual(day["values"]["exercise"], [{"type": "walk"}])
+        # Saving other changes leaves "- walk" as it was written.
+        self.req("PUT", f"/api/day/{D}", {"body": day["body"] + " More.", "mtime": day["mtime"],
+                                           "values": {**day["values"]}, "todos": day["day_todos"]})
+        self.assertIn("exercise:\n- walk\n", p.read_text())
+        # Adding a run with no details writes it the short way too; one with a duration needs fields.
+        s, day = self.req("GET", f"/api/day/{D}")
+        self.req("PUT", f"/api/day/{D}", {"body": day["body"], "mtime": day["mtime"], "todos": day["day_todos"],
+                                           "values": {"exercise": [{"type": "walk"}, {"type": "run"}]}})
+        self.assertIn("exercise:\n- walk\n- run\n", p.read_text())
+        s, day = self.req("GET", f"/api/day/{D}")
+        self.req("PUT", f"/api/day/{D}", {"body": day["body"], "mtime": day["mtime"], "todos": day["day_todos"],
+                                           "values": {"exercise": [{"type": "walk"}, {"type": "run", "duration": 20}]}})
+        self.assertIn("- type: run\n  duration: 20", p.read_text())
+
     def test_empty_day_creates_no_file(self):
         s, saved = self.req("PUT", f"/api/day/{D}", {"body": "", "mtime": None, "values": {"mood": None}})
         self.assertEqual(s, 200)

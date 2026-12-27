@@ -71,22 +71,30 @@ function showMenu(x, y, items, { focusBack } = {}) {
 
 // ---- the clipboard ------------------------------------------------------------
 
-async function copyText(text) {
-  let done = false;
-  try { await navigator.clipboard.writeText(text); done = true; } catch { /* the window may refuse */ }
-  if (!done) { try { done = document.execCommand("copy"); } catch { /* try the desktop */ } }
-  // Also hand it to the desktop's clipboard directly, in case the window kept it to itself.
-  try { const { data } = await api("PUT", "clipboard", { text }); done = done || data.ok; } catch { /* fine */ }
-  if (!done) setStatus("Press Ctrl+C to copy. (Station couldn’t reach the clipboard; installing wl-clipboard lets it.)", true);
-  return done;
+// Give up on something that doesn't answer within a moment, so the menu can
+// never hang (the app's window may never answer a request for the clipboard).
+function soon(promise, ms = 800) {
+  return Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error("no answer")), ms))]);
 }
 
-// The clipboard's text: from the window if it allows that, else from the desktop, else ask for
-// Ctrl+V.
+// Copy text to the clipboard. The first way is exactly what Ctrl+C does (the
+// browser's own copy of the selected text), which works in the app's window;
+// the others are only tried if it fails, one at a time, never together, so two
+// programs never claim the clipboard at once.
+async function copyText(text) {
+  try { if (document.execCommand("copy")) return true; } catch { /* try another way */ }
+  try { await soon(navigator.clipboard.writeText(text)); return true; } catch { /* try the desktop */ }
+  try { const { data } = await soon(api("PUT", "clipboard", { text }), 4000); if (data.ok) return true; } catch { /* give up */ }
+  setStatus("Press Ctrl+C to copy.", true);
+  return false;
+}
+
+// The clipboard's text: from the window if it allows that, else from the
+// desktop's clipboard tool, else ask for Ctrl+V.
 async function readClipboard() {
-  try { return await navigator.clipboard.readText(); } catch { /* the window may refuse */ }
+  try { return await soon(navigator.clipboard.readText()); } catch { /* the window may refuse, or not answer */ }
   try {
-    const { data } = await api("GET", "clipboard");
+    const { data } = await soon(api("GET", "clipboard"), 4000);
     if (data.available) return data.text;
   } catch { /* nothing else to try */ }
   setStatus("Press Ctrl+V to paste. (Station couldn’t read the clipboard; installing wl-clipboard lets it.)", true);

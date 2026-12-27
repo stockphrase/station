@@ -295,8 +295,6 @@ button.item:hover { outline: 1px solid var(--border); }
 .add-btn { width: 100%; padding: 7px; display: flex; gap: 6px; justify-content: center; align-items: center; color: var(--muted); }
 .add-btn:hover { color: var(--text); }
 .add-btn svg { width: 14px; height: 14px; }
-.extra { font-size: 13px; color: var(--muted); }
-.extra code { font-family: "Anonymous Pro", monospace; }
 
 /* ---- dashboard ---- */
 a.primary-btn { text-decoration: none; display: inline-block; font-size: 14px; }
@@ -605,6 +603,11 @@ a.mc:hover, a.mc:focus-visible { outline: 2px solid var(--text); outline-offset:
 .todo-cols > *, .search-cols > *, .todo-groups > *, .todo-group, .todo-list, .todo { min-width: 0; }
 .todo-day { flex: none; }
 .prio-space { flex: none; width: 14px; margin-right: -4px; }
+
+/* ---- the notice about values that couldn't be used ---- */
+.banner.problems { display: block; margin-bottom: 14px; }
+.banner.problems ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
+.banner.problems a { color: inherit; }
 
 /* ---- the Todos page ---- */
 .tag-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }

@@ -18,9 +18,9 @@ from typing import Any, Iterator
 
 from .entries import Entry, EntryError
 from .layout import Layout
-from .trackers import TrackerSet
+from .trackers import TrackerError, TrackerSet
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS info (key TEXT PRIMARY KEY, value TEXT);
@@ -33,6 +33,9 @@ CREATE TABLE IF NOT EXISTS vals (
     PRIMARY KEY (date, tracker)
 );
 CREATE INDEX IF NOT EXISTS vals_tracker ON vals (tracker, date);
+CREATE TABLE IF NOT EXISTS problems (
+    date TEXT NOT NULL, tracker TEXT NOT NULL, message TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sessions (
     date TEXT NOT NULL, tracker TEXT NOT NULL, idx INTEGER NOT NULL, data TEXT,
     PRIMARY KEY (date, tracker, idx)
@@ -112,7 +115,7 @@ class Index:
         h = self._trackers_hash()
         if full or self._info("trackers_hash") != h:
             with self.db:
-                for table in ("entries", "vals", "sessions", "todos"):
+                for table in ("entries", "vals", "sessions", "todos", "problems"):
                     self.db.execute(f"DELETE FROM {table}")
             result.rebuilt = True
 
@@ -140,7 +143,7 @@ class Index:
 
     def _remove(self, key: str) -> None:
         """Forget everything the index knows about one day."""
-        for table in ("entries", "vals", "sessions", "todos"):
+        for table in ("entries", "vals", "sessions", "todos", "problems"):
             self.db.execute(f"DELETE FROM {table} WHERE date=?", (key,))
 
     def _index_file(self, d: dt.date, path: Path, mtime: float, size: int, result: SyncResult) -> None:
@@ -172,7 +175,19 @@ class Index:
                     continue
                 tracker = self.trackers.get(k)
                 if tracker and tracker.type != "computed":
-                    v = tracker.read(v)
+                    # Check the value is one this tracker can use (a number for
+                    # a scale, sessions for exercise …). One that isn't, such as
+                    # "exercise: walk" written by hand, is left out of charts and
+                    # totals rather than breaking them, and noted as a problem so
+                    # it can be fixed. The note itself is never changed.
+                    try:
+                        v = tracker.normalize(tracker.read(v))
+                    except (TrackerError, TypeError, ValueError, AttributeError) as e:
+                        self.db.execute("INSERT INTO problems (date, tracker, message) VALUES (?,?,?)",
+                                        (key, k, str(e).split(": ", 1)[-1]))
+                        continue
+                    if v is None:
+                        continue
                 num = tracker.summary(v) if tracker and tracker.type != "computed" else None
                 self.db.execute("INSERT INTO vals (date, tracker, value, num) VALUES (?,?,?,?)",
                                 (key, k, json.dumps(v, default=str), num))
@@ -238,6 +253,10 @@ class Index:
         return list(self.db.execute(
             "SELECT date, words, excerpt FROM entries WHERE error IS NULL AND date <= ? ORDER BY date DESC LIMIT ?",
             (until.isoformat(), limit)))
+
+    def problems(self) -> list[sqlite3.Row]:
+        """Tracker values in notes that couldn't be used, with the reason, newest first."""
+        return list(self.db.execute("SELECT date, tracker, message FROM problems ORDER BY date DESC"))
 
     def errors(self) -> list[sqlite3.Row]:
         """Notes that couldn't be read, with the reason."""

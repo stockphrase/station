@@ -89,16 +89,14 @@ def day_payload(j: Journal, d: dt.date) -> dict[str, Any]:
     entry = Entry.read(path, date=d) if path.exists() else None
     # The writing area shows the note without its Todo section; the panel shows the todos.
     section = split_todo_section(entry.body if entry else j.new_body(d))
-    values, extra = {}, {}
+    # Tracker values only. Other properties in the note (like Obsidian's "tags")
+    # aren't shown in the panel; Station leaves them in the note as they are.
+    values = {}
     if entry:
         for k, v in entry.meta.items():
-            if k == "date":
-                continue
-            t = j.trackers.get(k)
+            t = j.trackers.get(k) if k != "date" else None
             if t:
                 values[k] = _jsonable(t.read(v))
-            else:
-                extra[k] = _jsonable(v)
     return {
         "date": d.isoformat(),
         "exists": entry is not None,
@@ -107,7 +105,6 @@ def day_payload(j: Journal, d: dt.date) -> dict[str, Any]:
         "body": section.writing if entry else (section.writing + "\n\n" if section.writing else ""),
         "day_todos": section.items,
         "values": values,
-        "extra": extra,
         "words": j.words(entry) if entry else 0,
         "cursor": None if entry else _cursor_in_writing(j, d),
         "todos": [{"line": t.line, "text": t.text, "done": t.done, "tags": t.tags}
@@ -185,8 +182,10 @@ def save_day(j: Journal, d: dt.date, data: dict[str, Any]) -> tuple[int, dict[st
         except TrackerError as e:
             errors[tid] = str(e).split(": ", 1)[-1]
             continue
-        if entry.get(tid) != value:
-            entry.set(tid, value)
+        # Only rewrite a value whose meaning changed, so a value written another
+        # way in Obsidian (like "- walk" for a walk session) is left as it is.
+        if t.read(entry.get(tid)) != value:
+            entry.set(tid, t.compact(value))
             changed_values = True
     from .entries import split_todo_section, join_todo_section
     body = data.get("body")

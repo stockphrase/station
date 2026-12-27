@@ -250,6 +250,53 @@ class JournalTests(TempJournal):
         s = self.j.stats("exercise", D - dt.timedelta(days=6), D)
         self.assertEqual((s["active"], s["sessions"], s["total"]), (5, 5, 150))
 
+    def test_sessions_written_as_words(self):
+        ex = TrackerSet.defaults().get("exercise")
+        self.assertEqual(ex.normalize(["walk"]), [{"type": "walk"}])
+        self.assertEqual(ex.normalize("run"), [{"type": "run"}])
+        self.assertEqual(ex.normalize(["walk", {"type": "run", "duration": 30}]),
+                         [{"type": "walk"}, {"type": "run", "duration": 30}])
+        self.assertEqual(ex.normalize([None, ""]), None)
+        p = self.j.path_for(D)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("---\ntags:\nsubject: birthday\ntodo:\nexercise:\n  - walk\n---\n")
+        self.j.sync()
+        self.assertEqual(self.j.index.problems(), [])
+        self.assertEqual([s["type"] for _, s in self.j.index.sessions("exercise")], ["walk"])
+        self.assertEqual(TrackerSet.defaults().get("exercise").normalize("pilates"), [{"type": "pilates"}])  # new types are fine
+
+    def test_unusable_values_are_noted_not_fatal(self):
+        p = self.j.path_for(D)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("---\nexercise:\n- [walk, run]\nmood: good\ncoffee: 2\n---\n\nHand-written.\n")
+        self.j.sync()
+        problems = {r["tracker"]: r["message"] for r in self.j.index.problems()}
+        self.assertEqual(set(problems), {"exercise", "mood"})
+        self.assertIn("type: walk", problems["exercise"])
+        self.assertEqual(self.j.index.numbers("coffee")[D], 2)              # the good value still counts
+        self.assertEqual(list(self.j.index.sessions("exercise")), [])
+        self.j.stats("exercise", D, D)                                     # and nothing breaks
+        self.assertIn("- [walk, run]", p.read_text())                       # the note is left as it was
+        p.write_text("---\nmood: 6\n---\n")
+        self.j.sync()
+        self.assertEqual(self.j.index.problems(), [])                      # fixed, so the notice goes
+
+    def test_text_tracker_and_empty_properties(self):
+        self.j.save_tracker({"id": "subject", "name": "Subject", "type": "text"})
+        t = self.j.tracker("subject")
+        self.assertEqual(t.normalize("  Birthday\n dinner "), "Birthday dinner")
+        self.assertIsNone(t.normalize("   "))
+        self.j.log("subject", "Birthday dinner", D)
+        self.assertEqual(self.j.index.values("subject")[D], "Birthday dinner")
+        self.assertIn(D, self.j.active_days("subject"))
+        # Empty properties, like Obsidian's "tags:", are kept when Station saves.
+        p = self.j.path_for(D)
+        p.write_text(p.read_text().replace("subject: Birthday dinner", "subject: Birthday dinner\ntags:"))
+        self.j.sync()
+        self.j.log("mood", 7, D)
+        self.assertIn("\ntags:\n", p.read_text())
+        self.assertNotIn("null", p.read_text())
+
     def test_quoted_values_count(self):
         self.j.log("mood", 5, D)
         p = self.j.path_for(D)

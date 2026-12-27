@@ -10,6 +10,7 @@ Types:
     scale      a rating within min..max         -> mood: 7
     counter    a whole-number tally             -> coffee: 2
     choice     one of a fixed list of options   -> location: gym
+    text       one line of free text            -> subject: Birthday dinner
     list       free-text items                  -> reading: ["The Overstory"]
     files      attached files, copied in        -> attachments: ["[[attachments/2026/12/photo.jpg]]"]
     composite  repeatable sessions of fields    -> exercise: [{type: run, duration: 30}]
@@ -25,7 +26,7 @@ from typing import Any
 
 import yaml
 
-TYPES = ("checkbox", "number", "scale", "counter", "choice", "list", "files", "composite", "computed")
+TYPES = ("checkbox", "number", "scale", "counter", "choice", "text", "list", "files", "composite", "computed")
 FIELD_TYPES = ("number", "text", "choice")
 SQUARE_STYLES = ("more", "zero", "limit")
 COMPUTED_SOURCES = ("word_count",)
@@ -241,6 +242,10 @@ class Tracker:
             if match is None:
                 raise TrackerError(f"{self.id}: {s!r} is not one of {', '.join(self.options)}")
             return match
+        if t == "text":
+            # One line: line breaks become spaces.
+            text = " ".join(str(raw).split())
+            return text or None
         if t in ("list", "files"):
             items = raw if isinstance(raw, list) else [raw]
             items = [str(i).strip() for i in items if str(i).strip()]
@@ -248,9 +253,17 @@ class Tracker:
         if t == "composite":
             sessions = raw if isinstance(raw, list) else [raw]
             out = []
+            # A session written as just a word, like "- walk" (an easy way to
+            # write it in Obsidian), means a session of that type: it fills the
+            # tracker's first choice field (or, without one, its first field).
+            key_field = next((f for f in self.fields if f.type == "choice"), self.fields[0] if self.fields else None)
             for s in sessions:
+                if s is None or (isinstance(s, str) and not s.strip()):
+                    continue
+                if isinstance(s, (str, int, float)) and not isinstance(s, bool) and key_field is not None:
+                    s = {key_field.id: s}
                 if not isinstance(s, dict):
-                    raise TrackerError(f"{self.id}: each session must be a set of fields")
+                    raise TrackerError(f"{self.id}: expected sessions with fields, like 'type: walk' and 'duration: 30'")
                 clean = {}
                 for k, v in s.items():
                     f = self.get_field(str(k))
@@ -270,6 +283,20 @@ class Tracker:
                     out.append(clean)
             return out or None
         raise TrackerError(f"{self.id}: unsupported type {t}")
+
+    def compact(self, value: Any) -> Any:
+        """A value in the shortest form that means the same, for writing to a note.
+
+        Sessions that are only a type, like [{"type": "walk"}], are written as
+        plain words ("- walk"), which Obsidian's Properties panel shows nicely.
+        Sessions with more in them (a duration, notes) keep their fields.
+        """
+        if self.type != "composite" or not isinstance(value, list):
+            return value
+        key = next((f for f in self.fields if f.type == "choice"), self.fields[0] if self.fields else None)
+        if key and value and all(isinstance(s, dict) and list(s) == [key.id] for s in value):
+            return [s[key.id] for s in value]
+        return value
 
     def read(self, value: Any) -> Any:
         """A value as found in a note, understood generously.
@@ -296,7 +323,7 @@ class Tracker:
                 return 1.0 if value is True else 0.0
             if t in ("number", "scale", "counter", "computed"):
                 return float(value)
-            if t == "choice":
+            if t in ("choice", "text"):
                 return 1.0
             if t in ("list", "files"):
                 return float(len(value)) if isinstance(value, list) else 1.0
@@ -355,7 +382,7 @@ def square(tracker: Tracker, value: Any, *, history: list[float] | None = None) 
         return (MAX_LEVEL, None) if value is True else (0, None)
     if t == "number":
         return 1, "neutral"  # logged; the trend is a line chart's job
-    if t == "choice":
+    if t in ("choice", "text"):
         return MAX_LEVEL, None
     if t == "scale":
         span = tracker.max - tracker.min

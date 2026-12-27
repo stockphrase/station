@@ -31,7 +31,7 @@ def value_label(t: Tracker, v: Any) -> str:
         return f"{_fmt(v)} {t.unit}".strip() if t.unit else _fmt(v)
     if t.type == "counter":
         return _fmt(v)
-    if t.type == "choice":
+    if t.type in ("choice", "text"):
         return str(v)
     if t.type in ("list", "files"):
         n = len(v) if isinstance(v, list) else 1
@@ -70,11 +70,15 @@ def big_number(j: Journal, t: Tracker, start: dt.date, end: dt.date, today: dt.d
             return "—"
         if t.type == "choice":
             return str(v)
+        if t.type == "text":
+            return str(v) if len(str(v)) <= 14 else str(v)[:13].rstrip() + "…"   # it has to fit the tile
         x = t.summary(v)
         return "—" if x is None else _fmt(x)
     s = j.stats(t.id, start, last)
     if t.type in ("checkbox", "composite"):
         return str(s["active"])
+    if t.type == "text":
+        return str(len(j.index.values(t.id, start, last)))     # days with something written
     if t.type == "choice":
         vals = list(j.index.values(t.id, start, last).values())
         return max(set(map(str, vals)), key=[str(v) for v in vals].count) if vals else "—"
@@ -162,6 +166,8 @@ def tracker_detail(j: Journal, tid: str, start: dt.date, end: dt.date, today: dt
         stats = [["Words", _fmt(s.get("total", 0))], ["Days written", str(len(active))],
                  ["Average a day written", _fmt(round(s.get("total", 0) / len(active))) if active else "—"],
                  ["Longest entry", _fmt(s.get("max", 0)) if s.get("logged") else "—"]]
+    elif t.type == "text":
+        stats = [["Days", str(len(j.index.values(t.id, start, last)))]]
     elif t.type == "choice":
         vals = j.index.values(t.id, start, last) if days else {}
         counts: dict[str, int] = {}
@@ -259,6 +265,10 @@ def dashboard(j: Journal, today: dt.date | None = None, start: dt.date | None = 
         "streak": j.streak(next((t.id for t in j.trackers.active() if t.type == "computed"), ""), today)
                   if any(t.type == "computed" for t in j.trackers.active()) else 0,
         "todo_peek": peek,
+        # Values in notes that couldn't be used (see Index.index_entry), for a notice.
+        "problems": [{"date": r["date"], "tracker": (j.trackers.get(r["tracker"]).name if j.trackers.get(r["tracker"]) else r["tracker"]),
+                      "message": r["message"]} for r in j.index.problems()[:20]],
+        "problem_count": len(j.index.problems()),
         "open_todos": len(open_todos),
     }
 

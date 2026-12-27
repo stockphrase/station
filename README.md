@@ -63,6 +63,12 @@ todos are on the right (under the tiles in a narrower window), grouped by
 tag with the newest first; tick one and
 it's marked done in the entry where you wrote it.
 
+If a note has a value a tracker can't use, such as `mood: good` (mood expects
+a number), that
+value is left out of the dashboard and charts, and a notice at the top of the
+dashboard lists each one with a link to its day, so you can fix or remove it.
+The note itself is never changed.
+
 ### Todos
 
 The **Todos** page uses the same ranges as the dashboard. For each tag it
@@ -257,6 +263,24 @@ everywhere.
 
 ### Templates for new notes
 
+A template can start with properties, which every new note gets. An empty one,
+like `subject:`, stays empty and ready to fill in (Station keeps empty
+properties, Obsidian's included, when it saves a note):
+
+```markdown
+---
+subject:
+---
+# {{date:YYYY-MM-DD}}
+
+{{cursor}}
+```
+
+To fill a property in from Station's panel, make a tracker for it: a **Text**
+tracker gives one line of text a day, such as a subject or a place, which is
+searchable and shows on the dashboard.
+
+
 Each new day's note starts from `templates/daily.md` in your journal folder,
 which uses the same placeholders as Obsidian's Templates:
 
@@ -358,14 +382,18 @@ version and says what's wrong at the top of the tracker editor.
 | scale | `mood: 7` | four shades across the range |
 | counter | `coffee: 2` | brighter with more (or `zero` / `limit` styles) |
 | choice | `location: gym` | filled when chosen |
+| text | `subject: Birthday dinner` | filled when there's text |
 | list | `reading: [...]` | brighter with more items |
 | files | `attachments: ['[[attachments/…/photo.jpg]]']` | brighter with more files |
-| composite | `exercise: [{type: run, duration: 30}]` | brighter with more of one field, e.g. minutes |
+| composite | `exercise: [{type: run, duration: 30}]`, or just `exercise: [walk]` | brighter with more of one field, e.g. minutes |
 | computed | not stored | words written, shaded against your own history |
 
 Rename a tracker everywhere with `station rename-tracker coffee caffeine`, and
 retire one with `station retire coffee` (its history stays). Remove fields
 from a composite tracker with `station remove-field exercise sets reps`;
+a session with nothing but its type can be written as a plain word, as in
+`exercise: [walk, run]` (or one per line, `- walk`), which suits Obsidian's
+Properties panel, and Station writes type-only sessions that way too;
 values already logged for them stay in your entries. Rename a field with
 `station rename-field exercise focus notes`, which renames it in every
 session you've logged too.

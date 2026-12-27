@@ -90,6 +90,8 @@ def _fmt(t, v) -> str:
     """Show a tracker's value the way a person would write it, for 'station show'."""
     if v is None:
         return "—"
+    if t.type == "text":
+        return str(v)
     if t.type == "checkbox":
         v = t.read(v)
         return "true" if v is True else "false" if v is False else repr(v)  # as written in the note

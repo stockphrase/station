@@ -103,6 +103,15 @@ def _represent_str(dumper: yaml.SafeDumper, data: str):
 _Dumper.add_representer(str, _represent_str)
 
 
+def _represent_none(dumper, data):
+    """Write an empty property as "subject:" with nothing after it (as Obsidian
+    does), rather than "subject: null"."""
+    return dumper.represent_scalar("tag:yaml.org,2002:null", "")
+
+
+_Dumper.add_representer(type(None), _represent_none)
+
+
 @dataclass
 class Todo:
     """One todo found in a note: its day, its line in the note, its text, whether it's done, and
@@ -190,7 +199,10 @@ class Entry:
         that had no date property doesn't get one, since its name already
         says the date, so notes made by other programs, like Obsidian's daily
         notes, stay as they were. A new entry starts with its date."""
-        meta = {k: v for k, v in self.meta.items() if v is not None}
+        # Empty properties (like "tags:" or a template's "subject:") are kept:
+        # they're fields waiting to be filled in. Removing a property is done
+        # with set(key, None), which takes the key out altogether.
+        meta = dict(self.meta)
         meta.pop("date", None)
         tracker_ids = [k for k in (order or []) if k in meta]
         tracked = set(tracker_ids)
