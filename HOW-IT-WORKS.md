@@ -151,7 +151,7 @@ todo redraws instantly while you edit; change both together. Every change to a
 todo that's already in a note goes through `Journal.edit_todo`, which refuses
 to touch a line that is no longer the todo the caller saw.
 
-**Add a tracker type.** Add it to `TYPES` in `trackers.py`, then teach
+**Add a tracker type.** Add it to `TYPES` in `trackers.py` (and to `GOAL_TYPES` if it can have a goal), then teach
 `Tracker.normalize` (how its values are checked), `Tracker.summary` (its value
 as one number) and `square` (its shade) about it. On the page, add a drawing
 function for it to `RENDER` in `app.js`, and an entry to `TYPE_INFO` in

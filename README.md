@@ -409,6 +409,25 @@ values already logged for them stay in your entries. Rename a field with
 `station rename-field exercise focus notes`, which renames it in every
 session you've logged too.
 
+### Goals
+
+A checkbox, counter, sessions or words tracker can have a goal: **at least**
+or **at most** a number, **per day**, **per week** or **per month**. Set it in the tracker
+editor under Goal. Checkboxes and sessions count the days with something
+logged ("exercise at least 4 a week"); counters and words add up ("alcohol at
+most 6 a week"). The tile shows how this week or month is going, like
+"3 of 4 this week" (or "2 of 3 max today"), whatever range the dashboard is showing, in green once
+you've met an at-least goal or are within an at-most one, and in red when you
+go over. A week starts on the day chosen in Settings. In `trackers.yaml` it's
+written like this:
+
+```yaml
+- id: exercise
+  goal:
+    at_least: 4
+    per: week
+```
+
 ### Attachments
 
 A **Files** tracker (called Attachments in new journals) holds photos and

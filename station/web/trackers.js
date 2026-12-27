@@ -252,6 +252,8 @@ function renderTrackerForm() {
           "A tracker’s type can’t change. To change it, retire this one and make a new one.")));
 
   parts.push(...typeFields(d));
+  const goal = goalField(d);
+  if (goal) parts.push(goal);
   parts.push(colorPicker(d));
   parts.push(h("label", { class: "check trk-check" },
     h("input", { type: "checkbox", id: "te-dash", checked: d.dashboard !== false,
@@ -330,6 +332,35 @@ function typeFields(d) {
     out.push(h("p", { class: "trk-hint" }, TYPE_INFO[d.type][1]));
   }
   return out;
+}
+
+// An optional goal for trackers that count something: "at least 4 per week" or "at most 6 per
+// month". Sessions and checkboxes count days; counters and words add up.
+const GOAL_TYPES = ["checkbox", "counter", "composite", "computed"];
+function goalField(d) {
+  if (!GOAL_TYPES.includes(d.type)) return null;
+  const g = d.goal || {};
+  const kind = g.at_least !== undefined ? "at_least" : g.at_most !== undefined ? "at_most" : "";
+  const counts = d.type === "checkbox" || d.type === "composite" ? "Counts the days with something logged." : "Adds up what’s logged.";
+  const setGoal = (fn) => change((x) => {
+    const cur = x.goal || {};
+    const k = cur.at_least !== undefined ? "at_least" : cur.at_most !== undefined ? "at_most" : "";
+    const next = fn(k, cur);
+    if (next) x.goal = next; else delete x.goal;
+  });
+  return field("Goal", h("div", { class: "trk-goal" },
+    h("select", { class: "select-in", id: "te-goal-kind", "aria-label": "Kind of goal", onchange: (e) => setGoal((k, cur) =>
+        e.target.value ? { [e.target.value]: cur[k] ?? 1, per: cur.per || "week" } : null) },
+      h("option", { value: "", selected: !kind }, "No goal"),
+      h("option", { value: "at_least", selected: kind === "at_least" }, "At least"),
+      h("option", { value: "at_most", selected: kind === "at_most" }, "At most")),
+    kind ? numIn("te-goal-n", g[kind], (v) => setGoal((k, cur) => ({ ...cur, [k]: v })), { min: 0, "aria-label": "Goal" }) : null,
+    kind ? h("select", { class: "select-in", id: "te-goal-per", "aria-label": "Per week or month",
+        onchange: (e) => setGoal((k, cur) => ({ ...cur, per: e.target.value })) },
+      h("option", { value: "day", selected: g.per === "day" }, "per day"),
+      h("option", { value: "week", selected: g.per !== "month" && g.per !== "day" }, "per week"),
+      h("option", { value: "month", selected: g.per === "month" }, "per month")) : null),
+    kind ? counts + " Shown on the tile for " + (g.per === "day" ? "today" : "the current " + (g.per === "month" ? "month" : "week")) + "." : "");
 }
 
 // The table of a session tracker's fields, with fields found only in the notes below it.

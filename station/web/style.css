@@ -389,6 +389,11 @@ a.primary-btn { text-decoration: none; display: inline-block; font-size: 14px; }
 .sq-big.n2 { font-size: 96px; } .sq-big.n3 { font-size: 84px; } .sq-big.n4 { font-size: 68px; }
 .sq-big.n5 { font-size: 56px; } .sq-big.n6 { font-size: 44px; }
 .sq-label { margin-top: 10px; font-size: 13px; color: var(--muted); }
+.sq-goal { margin-top: 4px; font-size: 12px; color: var(--muted); }
+.sq-goal.met, .sq-goal.ok { color: var(--tone-good); }
+.sq-goal.over { color: var(--tone-bad); }
+.trk-goal { display: flex; align-items: center; gap: 8px; }
+.trk-goal .text-in { width: 5em; }
 .sq-map { position: absolute; inset: 12px; display: flex; align-items: center; justify-content: center; }
 @media (hover: none) { .flap-fall, .flap-drop { transition: none; } .sq:hover .flap-fall { transform: none; filter: none; } .sq:hover .flap-drop { transform: rotateX(90deg); } }
 @media (prefers-reduced-motion: reduce) {

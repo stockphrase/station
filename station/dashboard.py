@@ -101,6 +101,35 @@ def cells(j: Journal, t: Tracker, start: dt.date, end: dt.date, today: dt.date) 
             for c in j.heatmap(t.id, start, end)]
 
 
+def goal_progress(j: Journal, t: Tracker, today: dt.date) -> dict[str, Any] | None:
+    """How a tracker is doing against its goal today, this week or this month (up to today), or
+    None if it has no goal. state is "met" or "open" for an at-least goal, and "ok" or "over" for
+    an at-most one."""
+    if not t.goal:
+        return None
+    per = t.goal["per"]
+    if per == "day":
+        start = today
+    elif per == "month":
+        start = today.replace(day=1)
+    else:
+        names = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+        ws = str(j.settings.get("week_start") or "monday").lower()
+        first = names.index(ws) if ws in names else 0
+        start = today - dt.timedelta(days=(today.weekday() - first) % 7)
+    when = "today" if per == "day" else f"this {per}"
+    s = j.stats(t.id, start, today)
+    done = s["active"] if t.type in ("checkbox", "composite") else s.get("total", 0)
+    least = "at_least" in t.goal
+    target = t.goal["at_least" if least else "at_most"]
+    if least:
+        state, text = ("met" if done >= target else "open"), f"{_fmt(done)} of {_fmt(target)} {when}"
+    else:
+        state, text = ("over" if done > target else "ok"), f"{_fmt(done)} of {_fmt(target)} max {when}"
+    return {"done": done, "target": target, "per": per, "kind": "at_least" if least else "at_most",
+            "state": state, "text": text}
+
+
 def tile(j: Journal, t: Tracker, start: dt.date, end: dt.date, today: dt.date) -> dict[str, Any]:
     # A single day's tile maps the week up to it, for context.
     """Everything one dashboard tile needs: its big number, its name, and its squares (or line,
@@ -111,6 +140,9 @@ def tile(j: Journal, t: Tracker, start: dt.date, end: dt.date, today: dt.date) -
            "cells": cells(j, t, map_start, end, today)}
     if t.type == "number":
         out["series"] = [[d.isoformat(), x] for d, x in sorted(j.index.numbers(t.id, map_start, min(end, today)).items())]
+    goal = goal_progress(j, t, today)
+    if goal:
+        out["goal"] = goal
     return out
 
 
@@ -194,6 +226,9 @@ def tracker_detail(j: Journal, tid: str, start: dt.date, end: dt.date, today: dt
     if t.type == "number":
         out["series"] = [[d.isoformat(), x] for d, x in sorted(j.index.numbers(t.id, start, last).items())]
         out["unit"] = t.unit
+    goal = goal_progress(j, t, today)
+    if goal:
+        out["goal"] = goal
     return out
 
 

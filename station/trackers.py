@@ -30,6 +30,10 @@ TYPES = ("checkbox", "number", "scale", "counter", "choice", "text", "list", "fi
 FIELD_TYPES = ("number", "text", "choice")
 SQUARE_STYLES = ("more", "zero", "limit")
 COMPUTED_SOURCES = ("word_count",)
+# A goal ("exercise at least 4 times a week") can be set on trackers that count something:
+# checkboxes and sessions count days, counters and words add up.
+GOAL_TYPES = ("checkbox", "counter", "composite", "computed")
+GOAL_PERIODS = ("day", "week", "month")
 
 # What a tracker's id (its name in notes) may look like: sleep, coffee, sleep_hours.
 ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -82,6 +86,7 @@ class Tracker:
     fields: list[Field] = field(default_factory=list)
     source: str | None = None
     square: dict[str, Any] = field(default_factory=dict)
+    goal: dict[str, Any] = field(default_factory=dict)   # {"at_least": 4, "per": "week"} or {"at_most": 6, "per": "month"}
     dashboard: bool = True
     reports: bool = True
     retired: bool = False
@@ -135,6 +140,7 @@ class Tracker:
             fields=fields,
             source=d.get("source"),
             square=dict(d.get("square") or {}),
+            goal=_clean_goal(tid, ttype, d.get("goal")),
             dashboard=bool(d.get("dashboard", True)),
             reports=bool(d.get("reports", True)),
             retired=bool(d.get("retired", False)),
@@ -176,6 +182,8 @@ class Tracker:
             d["fields"] = [f.to_dict() for f in self.fields]
         if self.square:
             d["square"] = dict(self.square)
+        if self.goal:
+            d["goal"] = dict(self.goal)
         if not self.dashboard:
             d["dashboard"] = False
         if not self.reports:
@@ -512,6 +520,28 @@ class TrackerSet:
 
 
 # ---- helpers ----------------------------------------------------------------
+
+def _clean_goal(tid: str, ttype: str, raw: Any) -> dict[str, Any]:
+    """Check a tracker's goal (none is fine) and return it: a target, "at_least" or "at_most", and
+    "per" day, week or month."""
+    if raw in (None, {}, ""):
+        return {}
+    if ttype not in GOAL_TYPES:
+        raise TrackerError(f"{tid}: this kind of tracker can't have a goal")
+    if not isinstance(raw, dict):
+        raise TrackerError(f"{tid}: a goal looks like  at_least: 4  and  per: week")
+    kinds = [k for k in ("at_least", "at_most") if k in raw]
+    if len(kinds) != 1:
+        raise TrackerError(f"{tid}: a goal needs one of at_least or at_most")
+    kind, target = kinds[0], raw[kinds[0]]
+    if isinstance(target, bool) or not isinstance(target, (int, float)):
+        raise TrackerError(f"{tid}: the goal's {kind} must be a number")
+    if target < 0 or (kind == "at_least" and target == 0):
+        raise TrackerError(f"{tid}: the goal's {kind} must be " + ("more than 0" if kind == "at_least" else "0 or more"))
+    if raw.get("per") not in GOAL_PERIODS:
+        raise TrackerError(f"{tid}: a goal needs per: day, per: week or per: month")
+    return {kind: _tidy(float(target)), "per": raw["per"]}
+
 
 def _to_float(raw: Any, label: str) -> float:
     """A number from a value, or an error saying a number was expected."""

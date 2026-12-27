@@ -287,10 +287,11 @@ function renderSquare(tile) {
   const face = () => h("span", { class: "sq-face" },
     h("span", { class: "sq-big " + bigSize(tile.big) }, tile.big),
     h("span", { class: "sq-label" },
-      tile.color ? h("span", { class: "sq-dot", style: `background: ${tile.color}` }) : null, tile.label));
+      tile.color ? h("span", { class: "sq-dot", style: `background: ${tile.color}` }) : null, tile.label),
+    tile.goal ? h("span", { class: "sq-goal " + tile.goal.state }, tile.goal.text) : null);
   const map = () => h("span", { class: "sq-map" },
     tile.type === "number" ? lineChart(tile) : heatmap(tile, { mark: s === e ? s : null }));
-  return h("a", { class: "sq", href: "#/tracker/" + tile.id, "aria-label": `${tile.label}: ${tile.big}. Open its full view` },
+  return h("a", { class: "sq", href: "#/tracker/" + tile.id, "aria-label": `${tile.label}: ${tile.big}${tile.goal ? ". Goal: " + tile.goal.text : ""}. Open its full view` },
     h("span", { class: "flap flap-top flap-still", "aria-hidden": "true" }, map()),
     h("span", { class: "flap flap-bottom flap-still" }, face()),
     h("span", { class: "flap flap-top flap-fall", "aria-hidden": "true" }, face()),
@@ -313,7 +314,8 @@ function renderDetail(t) {
       h("h2", { class: "detail-name" }, t.name)),
     h("div", { class: "detail-head" },
       h("div", { class: "detail-big" }, h("span", { class: "sq-big " + bigSize(t.big) }, t.big),
-        h("span", { class: "sq-label" }, t.label)),
+        h("span", { class: "sq-label" }, t.label),
+        t.goal ? h("span", { class: "sq-goal " + t.goal.state }, t.goal.text) : null),
       h("div", { class: "detail-stats" }, ...t.stats.map(([k, v]) =>
         h("div", { class: "stat" }, h("span", { class: "stat-k" }, k), h("span", { class: "stat-v" }, v))))),
     h("div", { class: "detail-map" }, t.type === "number" ? lineChart(t, { big: true }) : heatmap(t, { links: true, big: true })),
