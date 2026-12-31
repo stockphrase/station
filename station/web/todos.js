@@ -50,15 +50,36 @@ function renderTodoPage() {
       h("span", { class: "tag-sub" }, `${g.open} open · ${g.added} added`))))
       : h("p", { class: "muted" }, "No todos yet. Add one in any entry with  - [ ] something #home"),
     d.tags.length ? renderTodoChart(d, colors) : null,
-    h("div", { class: "todo-cols" },
-      h("section", { class: "card", "aria-label": "Open todos" },
-        h("h2", { class: "card-title" }, `Open · ${t.open}`),
-        d.open.length ? h("div", { class: "todo-groups single" }, ...d.open.map((g) => todoGroup(g, colors)))
-          : h("p", { class: "muted small" }, "Nothing open.")),
-      h("section", { class: "card", "aria-label": "Done in this range" },
-        h("h2", { class: "card-title" }, `Done in this range · ${t.done}`),
-        d.done.length ? h("ul", { class: "todo-list" }, ...d.done.map((x) => todoRow(x, colors, true)))
-          : h("p", { class: "muted small" }, "Nothing finished in this range.")))));
+    h("section", { class: "card", "aria-label": "Open todos" },
+      h("h2", { class: "card-title" }, `Open · ${t.open}`),
+      d.open.length ? h("div", { class: "todo-groups single" }, ...d.open.map((g) => todoGroup(g, colors)))
+        : h("p", { class: "muted small" }, "Nothing open.")),
+    renderAddTodo(),
+    // The tiles above already give the counts; this is only for seeing which todos, or unticking one.
+    h("details", { class: "card done-fold", "aria-label": "Completed Tasks" },
+      h("summary", { class: "card-title" }, `Completed Tasks · ${t.done}`),
+      d.done.length ? h("ul", { class: "todo-list" }, ...d.done.map((x) => todoRow(x, colors, true)))
+        : h("p", { class: "muted small" }, "Nothing finished in this range."))));
+}
+
+// A box to add a todo to today's note: type it (tags and all) and press Enter.
+function renderAddTodo() {
+  const input = h("input", { type: "text", class: "add-todo-in", placeholder: "Add a todo, like  buy milk #home", "aria-label": "New todo", maxlength: "500" });
+  return h("form", { class: "card add-todo", onsubmit: async (e) => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    input.disabled = true;
+    try {
+      await api("POST", "todo", { text });
+      dash.data = null;
+      await showTodoPage();
+      document.querySelector(".add-todo-in")?.focus();
+    } catch (err) {
+      input.disabled = false;
+      setStatus("Couldn’t add that todo: " + err.message, true);
+    }
+  } }, h("span", { class: "add-todo-box", "aria-hidden": "true", onclick: () => input.focus() }), input, h("button", { type: "submit", class: "link-btn" }, "Add"));
 }
 
 // One tag's open todos (the first twelve, with a button to show the rest).

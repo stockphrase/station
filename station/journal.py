@@ -17,6 +17,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import os
+import re
 import statistics
 from dataclasses import dataclass
 from pathlib import Path
@@ -527,6 +528,22 @@ class Journal:
         lines[ln] = f"{m.group('indent')}{m.group('bullet')} [{'x' if done else ' '}] {text}"
         entry.body = "\n".join(lines)
         self.save(entry)
+
+    def add_todo(self, text: str) -> str:
+        """Add an open todo to today's note, under its Todo heading (made if the note has none).
+        Returns the text as written."""
+        from .entries import split_todo_section, join_todo_section
+        text = re.sub(r"\s+", " ", text).strip()
+        if not text:
+            raise EntryError("a todo needs some text")
+        d = dt.date.today()
+        entry = self.entry(d, create=True)
+        sec = split_todo_section(entry.body)
+        heading = sec.heading or split_todo_section(self.new_body(d)).heading
+        entry.body = join_todo_section(sec.writing, heading, sec.items + [{"text": text, "done": False}],
+                                       sec.other, style=self.done_style)
+        self.save(entry)
+        return text
 
     def set_todo_priority(self, todo_id: str, level: int, expect_text: str | None = None) -> None:
         """Give a todo a priority (3 high, 2 medium, 1 low, 0 none) by rewriting its tag."""

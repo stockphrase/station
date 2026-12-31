@@ -767,3 +767,9 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
    that all twelve months fit on screen. */
 .map-big.map-months { gap: 3px; max-width: 820px; }
 .map-big.map-months .mc { aspect-ratio: 1 / 1; border-radius: 2px; }
+.done-fold > summary { cursor: pointer; margin: 0; }
+.done-fold[open] > summary { margin-bottom: 10px; }
+.add-todo { display: flex; gap: 8px; align-items: center; padding: 8px 10px; }
+.add-todo-in { flex: 1; min-width: 0; font: inherit; color: inherit; background: transparent; border: 0; outline: 0; padding: 4px; }
+.add-todo-box { flex: none; width: 18px; height: 18px; box-sizing: border-box; border: 2px solid var(--accent); border-radius: 4px; cursor: text; }
+.add-todo:focus-within .add-todo-box { background: color-mix(in srgb, var(--accent) 18%, transparent); }

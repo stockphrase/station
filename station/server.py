@@ -496,6 +496,8 @@ class Handler(BaseHTTPRequestHandler):
             self.server.maybe_sync(0)
             start, end = self._range()
             return self._json(200, todo_report(j, start, end))
+        if parts == ["todo"] and method == "POST":
+            return self._json(200, {"ok": True, "text": j.add_todo(str(self._body().get("text", ""))[:2000])})
         if parts == ["todo", "priority"] and method == "PUT":
             data = self._body()
             j.set_todo_priority(str(data.get("id", "")), int(data.get("level", 0)),
