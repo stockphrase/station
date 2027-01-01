@@ -51,7 +51,7 @@ station/
   journal.py       the heart: a journal folder and everything done with it
   entries.py       one day's note: reading it, writing it, its todos, its word count
   trackers.py      tracker types and definitions (trackers.yaml), and square shading
-  layout.py        where notes live and how their files are named (YYYY/MM/YYYYMMDD)
+  layout.py        where notes live and how their files are named (YYYY/MM/YYYY-MM-DD)
   index.py         the fast-to-search copy of the notes, in a small database
 
   server.py        the local web server: every request the page can make

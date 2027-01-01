@@ -14,6 +14,7 @@ class LayoutTests(unittest.TestCase):
     def test_patterns(self):
         root = Path("/v")
         cases = {
+            "YYYY/MM/YYYY-MM-DD": "2026/12/2026-12-26.md",
             "YYYY/MM/YYYYMMDD": "2026/12/20261226.md",
             "YYYY/YYYY-MM-DD": "2026/2026-12-26.md",
             "YYYY-MM-DD": "2026-12-26.md",
@@ -25,6 +26,11 @@ class LayoutTests(unittest.TestCase):
             lay = Layout(root, fmt)
             self.assertEqual(lay.name(D), name, fmt)
             self.assertEqual(lay.date_of(root / name), D, fmt)
+
+    def test_default_is_year_month_folders(self):
+        from station.layout import DEFAULT_FORMAT
+        lay = Layout(Path("/v"), DEFAULT_FORMAT)
+        self.assertEqual(lay.path_for(D), Path("/v/2026/12/2026-12-26.md"))
 
     def test_rejects(self):
         for bad in ("YYYY/MM", "notes", "YYYY/../MM/DD", "[unclosed YYYY MM DD"):

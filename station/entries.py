@@ -1,6 +1,6 @@
 """Daily entry files.
 
-An entry is ``entries/YYYY/YYYY-MM-DD.md``:
+An entry is ``entries/YYYY/MM/YYYY-MM-DD.md``:
 
     ---
     date: 2026-12-25

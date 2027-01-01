@@ -3,7 +3,8 @@
 The pattern uses the same date tokens as Obsidian's Daily Notes setting, so a
 journal can share daily notes with an Obsidian vault:
 
-    YYYY/YYYY-MM-DD   ->  2026/2026-12-26.md      (Station's default)
+    YYYY/MM/YYYY-MM-DD ->  2026/12/2026-12-26.md   (Station's default)
+    YYYY/YYYY-MM-DD   ->  2026/2026-12-26.md
     YYYY/MM/YYYYMMDD  ->  2026/12/20261226.md
     YYYY-MM-DD        ->  2026-12-26.md
 
@@ -19,7 +20,7 @@ import re
 from pathlib import Path
 
 DEFAULT_FOLDER = "entries"
-DEFAULT_FORMAT = "YYYY/YYYY-MM-DD"
+DEFAULT_FORMAT = "YYYY/MM/YYYY-MM-DD"
 
 MONTHS = list(calendar.month_name)[1:]
 MONTHS_SHORT = list(calendar.month_abbr)[1:]

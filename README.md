@@ -350,15 +350,28 @@ so they're searchable straight away. Back up your vault before a large import.
 
 ```
 Journal/
-  entries/2026/2026-12-25.md   one file per day (unless you've moved them, above)
+  entries/2026/12/2026-12-25.md one file per day (unless you've moved them, above)
   trackers.yaml                your trackers (edit freely)
   settings.yaml                theme and preferences
   themes/*.yaml                colour themes (copy one to make your own)
 ```
 
-The index that makes queries fast lives in `~/.cache/station` and can be
-deleted at any time; it rebuilds from your files. The app remembers which
-folder is your journal in `~/.config/station/config.yaml`.
+### Where settings live
+
+Station keeps three things in three places:
+
+| Where | What | Why there |
+|---|---|---|
+| `~/.config/station/config.yaml` | One key, `journal:`, the path to your journal folder | Station has to know where the journal is before it can read anything inside it. Set by `station init`. |
+| `<journal>/settings.yaml` | Everything else: theme, fonts, week start, spellcheck language, the entries folder and file pattern (`entries_folder`, `entry_format`), the daily template, and so on | These belong to the journal, so they sync with it and follow it to another machine. |
+| `~/.cache/station` | The search index | A disposable cache, kept out of any synced folder. Safe to delete. |
+
+To change a preference, edit `settings.yaml` in your journal folder (changes
+are picked up without a restart) or use Settings in the app. A new journal
+gets a `settings.yaml` with every setting written out; anything you remove
+from the file falls back to its default. Changing Station's default for a
+setting doesn't alter a journal that already has it written down, so an
+existing journal keeps its own `entry_format` until you edit it.
 
 Editing files outside the app is fine: changes are picked up the next time it
 syncs. Keys in a YAML block that match no tracker are always kept.

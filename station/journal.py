@@ -3,7 +3,7 @@
 Layout of a journal folder:
 
     Journal/
-      entries/2026/2026-12-25.md   one file per day
+      entries/2026/12/2026-12-25.md one file per day
       trackers.yaml                tracker definitions
       settings.yaml                theme and preferences
       themes/*.yaml                colour themes, editable
